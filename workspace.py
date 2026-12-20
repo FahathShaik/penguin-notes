@@ -571,18 +571,25 @@ class Workspace:
         dialog.set_focus(actions.get_last_child())
         dialog.present()
 
-    def row_controls(self, row, note):
+    def drag_source(self, row, value):
         source = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
 
         def prepare(*_):
-            if self.deleted(note):
+            if isinstance(value, Path):
+                key = self.folder_name(value)
+            elif self.deleted(value):
                 return None
-            self.dragged = note
-            return Gdk.ContentProvider.new_for_value(self.lib.key(note))
+            else:
+                key = self.lib.key(value)
+            self.dragged = value
+            return Gdk.ContentProvider.new_for_value(key)
 
         source.connect("prepare", prepare)
         source.connect("drag-end", lambda *_: setattr(self, "dragged", None))
         row.add_controller(source)
+
+    def row_controls(self, row, note):
+        self.drag_source(row, note)
         click = Gtk.GestureClick(button=3)
 
         def context(gesture, count, x, y):
@@ -610,6 +617,8 @@ class Workspace:
         pop.popup()
 
     def folder_context(self, item, folder):
+        self.drag_source(item, folder)
+
         def show(_gesture, _count, x, y):
             self.show_context(item, self.folder_actions(folder), x, y)
 
@@ -633,6 +642,15 @@ class Workspace:
 
         def drop(_, key, x, y):
             note = self.dragged
+            if isinstance(note, Path):
+                if key != self.folder_name(note) or not self.flush():
+                    return False
+                try:
+                    self.relocate_folder(note, folder)
+                except (OSError, ValueError) as error:
+                    self.error(error)
+                    return False
+                return True
             if not note or key != self.lib.key(note) or self.deleted(note):
                 return False
             self.select(note)

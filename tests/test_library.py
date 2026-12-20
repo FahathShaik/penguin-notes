@@ -97,6 +97,88 @@ class LibraryTests(unittest.TestCase):
         note.text = "#  "
         self.assertEqual(note.suggested_filename(), "Draft.md")
 
+    def test_nested_folder_survives_reload(self):
+        work = self.lib.folder("Work")
+        trips = self.lib.folder("Trips", work)
+        self.lib.folder("Trips")
+        note = self.lib.new(trips)
+        note.text = "# Budget"
+        self.lib.save(note)
+        self.assertEqual(Library(self.root).notes[0].path, self.root / "Work/Trips/Budget.md")
+        with self.assertRaises(FileExistsError):
+            self.lib.folder("Trips", work)
+
+    def test_subfolder_rejects_hidden_names_and_replaced_parent(self):
+        work = self.lib.folder("Work")
+        for name in ("..", ".hidden", "a/b", " "):
+            with self.assertRaises(ValueError):
+                self.lib.folder(name, work)
+        work.rmdir()
+        work.symlink_to(self.lib.meta)
+        with self.assertRaises(ValueError):
+            self.lib.folder("Trips", work)
+        self.assertFalse((self.lib.meta / "Trips").exists())
+
+    def test_move_rejects_cycles_reserved_paths_and_collisions(self):
+        work = self.lib.folder("Work")
+        child = self.lib.folder("Child", work)
+        archive = self.lib.folder("Archive")
+        self.lib.folder("Work", archive)
+        for parent in (work, child, self.lib.trash, self.root.parent, archive):
+            with self.assertRaises(ValueError):
+                self.lib.move_folder(work, parent)
+            self.assertTrue(child.is_dir())
+
+    def test_folder_move_preserves_assets_history_and_pins(self):
+        work = self.lib.folder("Work")
+        child = self.lib.folder("Trips", work)
+        archive = self.lib.folder("Archive")
+        (child / "map.pdf").write_bytes(b"map")
+        note = self.lib.new(child)
+        note.text = "# Plan"
+        self.lib.save(note)
+        self.lib.pin(note, True)
+        image = ".penguin/images/" + "a" * 64 + ".png"
+        note.text += f"\n![Map](../../{image})"
+        self.lib.save(note)
+        index = self.create("# Index\n[[Work/Trips/Plan.md]]")
+        self.lib.move_folder(work, archive)
+        dest = archive / "Work/Trips"
+        self.assertEqual(note.path, dest / "Plan.md")
+        self.assertEqual((dest / "map.pdf").read_bytes(), b"map")
+        self.assertIn(f"../../../{image}", note.path.read_text())
+        self.assertIn("[[Archive/Work/Trips/Plan.md]]", index.path.read_text())
+        self.assertIn("Archive/Work/Trips/Plan.md", Library(self.root).pinned)
+        self.assertTrue(self.lib.versions(note))
+        self.lib.move_folder(archive / "Work", self.root)
+        self.assertIn(f"(../../{image})", note.path.read_text())
+
+    def test_renames_update_only_exact_links_outside_code(self):
+        work = self.lib.folder("Work")
+        note = self.lib.new(work)
+        note.text = "# Plan\n[[Work/Plan.md]]"
+        self.lib.save(note)
+        examples = (
+            "[[Home/Plan.md]] [[Plan]] Work/Plan.md `[[Work/Plan.md]]`\n"
+            "``a ` [[Work/Plan.md]]`` \\[[Work/Plan.md]]\n"
+            "```md\n[[Work/Plan.md]]\n```\n"
+        )
+        index = self.create("# Index\n" + examples + "[[Work/Plan.md]]")
+        self.lib.rename_note(note, "Route")
+        self.lib.rename_folder(work, "Trips")
+        self.assertEqual(index.path.read_text(), "# Index\n" + examples + "[[Trips/Route.md]]")
+        self.assertEqual(note.path.read_text(), "# Plan\n[[Trips/Route.md]]")
+
+    def test_external_link_edit_aborts_rename_before_moving_files(self):
+        note = self.create("# Plan")
+        index = self.create("# Index\n[[Plan.md]]")
+        index.path.write_text("Edited elsewhere")
+        with self.assertRaises(ValueError):
+            self.lib.rename_note(note, "Route")
+        self.assertEqual(index.path.read_text(), "Edited elsewhere")
+        self.assertTrue((self.root / "Plan.md").exists())
+        self.assertFalse((self.root / "Route.md").exists())
+
     def test_skip_bad_files(self):
         (self.root / "bad.md").write_bytes(b"\xff")
         (self.root / "link.md").symlink_to(self.root / "bad.md")

@@ -1293,16 +1293,18 @@ class Window(Workspace, Gtk.ApplicationWindow):
         dialog.set_focus(actions.get_first_child())
         dialog.present()
 
-    def new_folder(self):
+    def new_folder(self, parent=None):
         self.prompt_name(
-            "New folder",
+            "New subfolder" if parent else "New folder",
             "Folder name",
             "Create folder",
-            lambda name: self.select_scope(self.lib.folder(name)),
+            lambda name: self.select_scope(self.lib.folder(name, parent)),
+            detail=self.folder_name(parent) if parent else None,
         )
 
     def folder_actions(self, folder):
         return [
+            ("New subfolder…", lambda: self.new_folder(folder)),
             ("Rename folder…", lambda: self.rename_folder(folder)),
             ("Delete folder…", lambda: self.delete_folder(folder)),
         ]
@@ -1314,10 +1316,26 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "Rename folder",
             "Folder name",
             "Rename folder",
-            lambda name: self.select_scope(self.lib.rename_folder(folder, name), self.note),
+            lambda name: self.relocate_folder(folder, folder.parent, name),
             initial=folder.name,
             detail=self.folder_name(folder),
         )
+
+    def refresh_rewrites(self, previous_errors):
+        if self.note and self.editor.text() != self.note.text:
+            cursor = self.editor.cursor()
+            self.editor.load(self.note.text)
+            self.editor.b.place_cursor(self.editor.at(min(cursor, len(self.note.text))))
+        if len(self.lib.errors) > previous_errors:
+            self.error("\n".join(map(str, self.lib.errors[previous_errors:])))
+
+    def relocate_folder(self, folder, parent, name=None):
+        previous_errors = len(self.lib.errors)
+        target = self.lib.move_folder(folder, parent, name)
+        self.refresh_rewrites(previous_errors)
+        if self.note:
+            target = "trash" if self.deleted(self.note) else self.note.path.parent
+        self.select_scope(target, self.note)
 
     def delete_folder(self, folder):
         if folder == self.lib.root:
@@ -1364,7 +1382,9 @@ class Window(Workspace, Gtk.ApplicationWindow):
         )
 
     def _finish_rename_note(self, note, name):
+        previous_errors = len(self.lib.errors)
         self.lib.rename_note(note, name)
+        self.refresh_rewrites(previous_errors)
         self.list_notes(self.matches())
         self.update_status()
 

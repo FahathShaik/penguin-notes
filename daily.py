@@ -119,6 +119,39 @@ def table_markdown(rows):
     )
 
 
+def rewrite_links(text, paths):
+    """Only rewrite explicit library paths outside Markdown code examples."""
+    if not paths or "[[" not in text:
+        return text
+
+    def replace(match):
+        if match.start() and match.string[match.start() - 1] == "\\":
+            return match[0]
+        target = paths.get(match[1])
+        return f"[[{target}]]" if target else match[0]
+
+    lines = []
+    fence = None
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip(" ")
+        if fence:
+            if re.fullmatch(fence + r"+\s*", stripped):
+                fence = None
+        elif opening := re.match(r"`{3,}|~{3,}", stripped):
+            fence = opening[0]
+        elif "[[" in line and not line.startswith(("    ", "\t")):
+            parts = []
+            start = 0
+            for code in re.finditer(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", line):
+                parts.append(WIKI.sub(replace, line[start:code.start()]))
+                parts.append(code[0])
+                start = code.end()
+            parts.append(WIKI.sub(replace, line[start:]))
+            line = "".join(parts)
+        lines.append(line)
+    return "".join(lines)
+
+
 def rebase_images(text, root, folder):
     if ".penguin/images/" not in text:
         return text

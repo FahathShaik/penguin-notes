@@ -33,7 +33,9 @@ Run `./install-launcher.sh` for an optional desktop shortcut. Run it again if yo
 
 Choose a folder on first launch. Use **Library** at the bottom of the sidebar to switch folders. The first line is the title. The app names new files from the first line at first save. Editing a title later keeps the filename stable. To match it to the new title, choose **Rename file → Use note title**, edit the suggested filename if needed, then choose **Rename**.
 
-Right-click a folder in the sidebar or focus it and press **Shift+F10** to rename or delete it. Deleting a folder moves its notes to **Recently Deleted**. Restoring a note recreates any missing parent folders.
+Right-click a folder in the sidebar or focus it and press **Shift+F10** to create a subfolder, rename the folder or delete it. Drag a folder onto another folder to move it, or onto **Notes** to return it to the library root. Deleting a folder moves its notes to **Recently Deleted**. Restoring a note recreates any missing parent folders.
+
+Renaming a note file, renaming a folder or moving a folder updates exact links such as `[[Work/Plan.md]]` in active notes. Title-only links are left alone. Reload external edits before reorganizing your library.
 
 Select text and use the toolbar for bold, italic, headings, strikethrough, inline code, lists or tasks. Click a task circle to check it off. Enter continues a list and a second Enter on an empty item ends it. Add tags such as `#ideas` anywhere. Search filters notes in the current folder or tag. Select **All Notes** to search across the library.
 

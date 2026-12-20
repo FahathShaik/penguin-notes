@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from daily import block_html, blocks, library_id, rebase_images
+from daily import block_html, blocks, library_id, rebase_images, rewrite_links
 
 TAG_RE = re.compile(r"(?<![\w/])#([\w-]+)")
 CHECKBOX_RE = re.compile(r"(?m)^[ \t]*[-*] \[[ xX]\] ?")
@@ -164,10 +164,18 @@ class Library:
                     except (OSError, UnicodeError) as error:
                         self.errors.append(error)
 
-    def folder(self, name):
+    def check_folder(self, folder):
+        if (folder not in self.folders or folder.resolve() != folder
+                or not folder.is_relative_to(self.root) or not folder.is_dir()):
+            raise ValueError("Choose an existing folder in this library.")
+
+    def folder(self, name, parent=None):
+        parent = self.root if parent is None else parent
+        self.check_folder(parent)
+        name = name.strip()
         if not name or name.startswith(".") or "/" in name:
             raise ValueError("Enter a folder name without slashes or a leading dot.")
-        path = self.root / name
+        path = parent / name
         path.mkdir()
         self.folders.append(path)
         return path
@@ -349,6 +357,41 @@ class Library:
             self.delete_permanently(note)
         return len(trashed)
 
+    def plan_rewrites(self, moves):
+        paths = {self.key(n): str(dest.relative_to(self.root)) for n, dest in moves}
+        destinations = {n.path: dest for n, dest in moves}
+        changes = []
+        for note in self.notes:
+            if self.is_deleted(note):
+                continue
+            dest = destinations.get(note.path, note.path)
+            text = rewrite_links(note.text, paths)
+            if dest.parent != note.path.parent:
+                text = rebase_images(text, self.root, dest.parent)
+            if text != note.text:
+                self.check_rewrite(note)
+                changes.append((note, text))
+        return changes
+
+    def check_rewrite(self, note):
+        if note.original is not None and (
+            note.path.resolve() != note.path
+            or note.path.read_text(encoding="utf8") != note.original
+        ):
+            raise ValueError(f"{self.key(note)} changed on disk. Reload before updating links.")
+
+    def apply_rewrites(self, changes):
+        for note, text in changes:
+            try:
+                self.check_rewrite(note)
+                if note.original is not None:
+                    self.snapshot(note)
+                    atomic_write(note.path, text)
+                    note.original = text
+                note.text = text
+            except (OSError, ValueError) as error:
+                self.errors.append(ValueError(f"Could not update links in {self.key(note)}: {error}"))
+
     def rename_note(self, note, new_name):
         clean = new_name.strip()
         if clean.lower().endswith(".md"):
@@ -366,6 +409,7 @@ class Library:
             or note.path.read_text(encoding="utf8") != note.original
         ):
             raise ValueError("This file changed on disk. Reload before renaming it.")
+        changes = self.plan_rewrites([(note, target)])
         pinned = self.key(note) in self.pinned
         if pinned:
             self.pin(note, False)
@@ -374,6 +418,7 @@ class Library:
         self.relocate(note, target)
         if pinned:
             self.pin(note, True)
+        self.apply_rewrites(changes)
 
     def duplicate(self, note):
         folder = self.root if self.is_deleted(note) else note.path.parent
@@ -384,17 +429,26 @@ class Library:
         return copy
 
     def rename_folder(self, folder, new_name):
-        if folder == self.root or folder.is_relative_to(self.trash):
-            raise ValueError("This folder cannot be renamed.")
-        if not new_name or new_name.startswith(".") or "/" in new_name:
+        return self.move_folder(folder, folder.parent, new_name)
+
+    def move_folder(self, folder, parent, new_name=None):
+        self.check_folder(folder)
+        self.check_folder(parent)
+        if folder == self.root or parent.is_relative_to(folder):
+            raise ValueError("Cannot move the library root or move a folder into itself.")
+        name = folder.name if new_name is None else new_name.strip()
+        if not name or name.startswith(".") or "/" in name:
             raise ValueError("Enter a folder name without slashes or a leading dot.")
-        target = folder.parent / new_name
+        target = parent / name
         if target == folder:
             return folder
         if target.exists() or target.is_symlink():
             raise ValueError("A folder with that name already exists.")
-        if not target.parent.resolve().is_relative_to(self.root):
-            raise ValueError("Destination outside the library.")
+        moves = [
+            (note, target / note.path.relative_to(folder))
+            for note in self.notes if note.path.is_relative_to(folder)
+        ]
+        changes = self.plan_rewrites(moves)
         folder.rename(target)
         self.folders = sorted(
             target / f.relative_to(folder)
@@ -404,14 +458,14 @@ class Library:
         )
         pins = self.pinned.copy()
         pins_changed = False
-        for note in self.notes:
-            if not self.is_deleted(note) and note.path.is_relative_to(folder):
-                old_key = self.key(note)
-                self.relocate(note, target / note.path.relative_to(folder))
-                if old_key in pins:
-                    pins.discard(old_key)
-                    pins.add(self.key(note))
-                    pins_changed = True
+        for note, dest in moves:
+            old_key = self.key(note)
+            self.relocate(note, dest)
+            if old_key in pins:
+                pins.discard(old_key)
+                pins.add(self.key(note))
+                pins_changed = True
+        self.apply_rewrites(changes)
         if pins_changed:
             atomic_write(self.pins, json.dumps(sorted(pins)))
             self.pinned = pins
