@@ -32,11 +32,13 @@ COMPACT_BREAKPOINT = 680
 MEDIUM_BREAKPOINT = 980
 COMPACT_TOOLBAR_WIDTH = 500
 COMPACT_FIND_WIDTH = 440
+RECENT_LIMIT = 10
 
 
 class Window(Workspace, Gtk.ApplicationWindow):
     def __init__(self, app):
         self.state = self.load_state()
+        self.recent_libraries = self.load_recents(self.state)
         super().__init__(
             application=app,
             title="Penguin Notes",
@@ -100,6 +102,21 @@ class Window(Workspace, Gtk.ApplicationWindow):
                 pass
         return {}
 
+    @staticmethod
+    def load_recents(state):
+        paths = state.get("recent_libraries")
+        recent = []
+        if isinstance(paths, list):
+            for value in paths:
+                if not isinstance(value, str) or "\0" in value:
+                    continue
+                path = Path(value)
+                if path.is_absolute() and path not in recent:
+                    recent.append(path)
+                    if len(recent) == RECENT_LIMIT:
+                        break
+        return recent
+
     def save_state(self):
         if not self.lib:
             return
@@ -120,6 +137,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "theme": getattr(self, "theme", "system"),
             "font_size": getattr(self, "font_size", 16),
             "last_note": self.lib.key(self.note) if self.note else None,
+            "recent_libraries": [str(path) for path in self.recent_libraries],
         }
         try:
             path = self.state_path()
@@ -279,7 +297,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             return
         try:
             if not path.is_dir():
-                raise ValueError(f"Folder unavailable: {path}")
+                raise ValueError(f"Folder unavailable: {path}\nCheck the folder or reconnect the drive and try again.")
             lib = Library(path)
             CONFIG.parent.mkdir(parents=True, exist_ok=True)
             CONFIG.write_text(str(lib.root))
@@ -288,6 +306,9 @@ class Window(Workspace, Gtk.ApplicationWindow):
             return
         self.remember_position()
         self.lib = lib
+        self.recent_libraries = [
+            lib.root, *(p for p in self.recent_libraries if p != lib.root)
+        ][:RECENT_LIMIT]
         self.dragged = None
         self.backup_folder = CONFIG.parent / "backups" / daily.library_id(lib.root)
         self.focused = False
@@ -304,6 +325,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
                     preferred = candidate
                     break
         self.select_scope(None, preferred)
+        self.save_state()
         if self.get_application():
             self.backup_now()
             if not self.backup_timer:
@@ -699,6 +721,11 @@ class Window(Workspace, Gtk.ApplicationWindow):
             self.meta_bar.set_margin_start(margin)
             self.meta_bar.set_margin_end(margin)
 
+    def forget_library(self, path):
+        if path in self.recent_libraries:
+            self.recent_libraries.remove(path)
+            self.save_state()
+
     def library_items(self):
         next_theme = {"system": "light", "light": "dark", "dark": "system"}[self.theme]
         theme_label = {
@@ -714,6 +741,14 @@ class Window(Workspace, Gtk.ApplicationWindow):
                 ),
             ),
             ("Choose another folder…", self.choose),
+            *[
+                (
+                    str(path),
+                    lambda p=path: self.open_library(p),
+                    ("Forget", lambda p=path: self.forget_library(p)),
+                )
+                for path in self.recent_libraries if path != self.lib.root
+            ],
             ("Commands and notes   Ctrl+K", self.commands),
             ("Writing preferences…", self.typography),
             ("Focus mode   F11", self.focus_mode),

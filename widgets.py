@@ -215,13 +215,23 @@ def action_popover(items):
         pop.popdown()
         fn()
 
-    for title, callback in items:
+    for title, callback, *secondary in items:
         item = button(None, title, lambda f=callback: run(f), title)
         item.add_css_class("action")
         item.get_child().set_xalign(0)
         item.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         item.get_child().set_max_width_chars(36)
-        content.append(item)
+        if secondary:
+            row = box(gap=2)
+            item.set_hexpand(True)
+            row.append(item)
+            for text, action in secondary:
+                extra = button(None, f"{text} {title}", lambda f=action: run(f), text)
+                extra.add_css_class("action")
+                row.append(extra)
+            content.append(row)
+        else:
+            content.append(item)
     area = scroll(content)
     area.set_propagate_natural_height(True)
     area.set_max_content_height(410)
