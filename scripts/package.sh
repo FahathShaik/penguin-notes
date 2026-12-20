@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 version=${1:?Pass the release version without v}
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || exit 2
 name=penguin-notes
-id=io.penguinnotes.PenguinNotes
+id=io.github.FahathShaik.PenguinNotes
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/$name-$version"
@@ -21,6 +21,7 @@ cp -r "$app/"*.py "$app/style.css" "$app/icons" "$deb/usr/share/$name/"
 ln -s "../share/$name/penguin.py" "$deb/usr/bin/$name"
 install -Dm644 icons/penguin.svg "$deb/usr/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 packaging/$id.desktop "$deb/usr/share/applications/$id.desktop"
+install -Dm644 packaging/$id.metainfo.xml "$deb/usr/share/metainfo/$id.metainfo.xml"
 cat LICENSE icons/LICENSE > "$deb/usr/share/doc/$name/copyright"
 cat > "$deb/DEBIAN/control" <<CONTROL
 Package: $name
