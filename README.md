@@ -31,6 +31,8 @@ Run `./install-launcher.sh` for an optional desktop shortcut. Run it again if yo
 
 ## Writing
 
+The **Library** menu lists other recently opened folders, newest first. Hover over a shortened path to see it in full. **Forget** removes a folder from this device’s history and leaves its files untouched. **Choose another folder…** always opens the folder picker.
+
 Choose a folder on first launch. Use **Library** at the bottom of the sidebar to switch folders. The first line is the title. The app names new files from the first line at first save. Editing a title later keeps the filename stable. To match it to the new title, choose **Rename file → Use note title**, edit the suggested filename if needed, then choose **Rename**.
 
 Right-click a folder in the sidebar or focus it and press **Shift+F10** to create a subfolder, rename the folder or delete it. Drag a folder onto another folder to move it, or onto **Notes** to return it to the library root. Deleting a folder moves its notes to **Recently Deleted**. Restoring a note recreates any missing parent folders.
