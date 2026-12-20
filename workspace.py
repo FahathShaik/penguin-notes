@@ -8,7 +8,7 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 import daily
-from editor import Gdk, Gtk, Pango
+from editor import Gdk, Gtk, Pango, font_choices, resolve_font_family
 from widgets import action_popover, box, button, clear, label, scroll
 
 
@@ -48,7 +48,7 @@ class Workspace:
             self.area.add_tick_callback(resume)
 
     def resize_pane(self, pane, key, minimum, maximum):
-        pane.set_size_request(max(minimum, min(maximum, self.state.get(key, minimum))), -1)
+        self.state.setdefault(key, minimum)
         drag = Gtk.GestureDrag()
         drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
 
@@ -64,7 +64,8 @@ class Workspace:
             if getattr(controller, "width", None) is not None:
                 width = max(minimum, min(maximum, controller.width + round(dx)))
                 self.state[key] = width
-                pane.set_size_request(width, -1)
+                if hasattr(self, "root"):
+                    self.root.queue_resize()
 
         drag.connect("drag-begin", begin)
         drag.connect("drag-update", resize)
@@ -75,19 +76,20 @@ class Workspace:
         pane.add_controller(motion)
 
     def focus_mode(self):
-        if not self.focused:
-            self.side_before_focus = self.side.get_visible()
         self.focused = not self.focused
-        self.side.set_visible(not self.focused and self.side_before_focus)
-        self.middle.set_visible(not self.focused)
-        self.exit_focus.set_visible(self.focused)
+        self._sync_responsive_layout()
         self.editor.grab_focus()
 
     def typography(self):
         dialog, body, actions = self.note_dialog("Writing preferences")
-        families = ["Default", "Inter Variable", "Noto Sans", "Serif", "Monospace"]
+        self.fit_dialog(dialog, 460)
+        families = font_choices()
+        current_family = resolve_font_family(self.family, families)
         fonts = Gtk.DropDown.new_from_strings(families)
-        fonts.set_selected(families.index(self.family))
+        fonts.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        fonts.set_enable_search(True)
+        fonts.set_search_match_mode(Gtk.StringFilterMatchMode.SUBSTRING)
+        fonts.set_selected(families.index(current_family))
         body.append(label("Editor font", "section"))
         body.append(fonts)
         size = Gtk.SpinButton.new_with_range(13, 28, 1)
@@ -100,12 +102,66 @@ class Workspace:
             row.append(control)
             body.append(row)
 
+        preview_wrap = box(True, 4, "typo-preview-box")
+        preview_view = Gtk.TextView(
+            editable=False,
+            cursor_visible=False,
+            wrap_mode=Gtk.WrapMode.WORD_CHAR,
+            left_margin=4,
+            right_margin=4,
+            top_margin=2,
+            bottom_margin=2,
+        )
+        preview_view.add_css_class("typo-preview-view")
+        pbuf = preview_view.get_buffer()
+        pbuf.set_text("Meeting notes\nClear, readable Markdown at any scale.\n○  Review weekly goals")
+        ptag = pbuf.create_tag("sample")
+        htag = pbuf.create_tag("heading", weight=600, scale=1.35)
+        preview_wrap.append(preview_view)
+        body.append(label("Preview", "section"))
+        body.append(preview_wrap)
+
+        def update_preview(*_):
+            item = fonts.get_selected_item()
+            chosen = item.get_string() if item else "Default"
+            px = size.get_value_as_int()
+            spacing = gap.get_value_as_int()
+            desc = Pango.FontDescription()
+            if chosen == "Serif":
+                desc.set_family("serif")
+            elif chosen == "Monospace":
+                desc.set_family("monospace")
+            elif chosen != "Default":
+                desc.set_family(chosen)
+            desc.set_size(round(px * 0.75 * Pango.SCALE))
+            ptag.set_property("font-desc", desc)
+            pbuf.apply_tag(ptag, pbuf.get_start_iter(), pbuf.get_end_iter())
+            first_end = pbuf.get_iter_at_line(0)[1]
+            first_end.forward_to_line_end()
+            pbuf.apply_tag(htag, pbuf.get_start_iter(), first_end)
+            preview_view.set_pixels_below_lines(spacing)
+            preview_view.set_pixels_inside_wrap(spacing // 2)
+
+        fonts.connect("notify::selected", update_preview)
+        size.connect("value-changed", update_preview)
+        gap.connect("value-changed", update_preview)
+        update_preview()
+
+        def reset_defaults():
+            fonts.set_selected(families.index("Default"))
+            size.set_value(16)
+            gap.set_value(8)
+
         def apply():
-            self.family = families[fonts.get_selected()]
+            item = fonts.get_selected_item()
+            self.family = resolve_font_family(item.get_string() if item else "Default", families)
             self.line_gap = gap.get_value_as_int()
             self.apply_font_size(size.get_value_as_int())
             dialog.destroy()
 
+        reset = button(None, "Restore default typography", reset_defaults, "Reset")
+        reset.add_css_class("secondary")
+        actions.prepend(reset)
         save = button(None, None, apply, "Apply")
         save.add_css_class("primary")
         actions.append(save)
@@ -114,7 +170,7 @@ class Workspace:
 
     def picker(self, title, items, query=""):
         dialog, body, actions = self.note_dialog(title, dismiss="Close")
-        dialog.set_default_size(510, 455)
+        self.fit_dialog(dialog, 510, 455)
         entry = Gtk.SearchEntry(placeholder_text="Filter…")
         body.append(entry)
         results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -267,7 +323,7 @@ class Workspace:
         if not self.flush():
             return
         dialog, body, actions = self.note_dialog("Tasks", dismiss="Close")
-        dialog.set_default_size(560, 520)
+        self.fit_dialog(dialog, 560, 520)
         hide = Gtk.CheckButton(label="Hide completed", active=self.hide_done)
         body.append(hide)
         rows = box(True, 4)
@@ -441,6 +497,7 @@ class Workspace:
     def insert_table(self, column=0, row=0):
         selected = daily.table_at(self.note.text, self.editor.cursor())
         dialog, body, actions = self.note_dialog("Edit table" if selected else "Insert table")
+        self.fit_dialog(dialog, 500)
         limits = box(gap=8)
         cols = Gtk.SpinButton.new_with_range(1, 12, 1)
         rows = Gtk.SpinButton.new_with_range(1, 50, 1)
@@ -450,7 +507,8 @@ class Workspace:
             limits.append(label(name))
             limits.append(field)
         body.append(limits)
-        area = Gtk.ScrolledWindow(min_content_height=172, min_content_width=435)
+        min_grid_w = min(435, max(240, (self.get_width() or 1190) - 96))
+        area = Gtk.ScrolledWindow(min_content_height=172, min_content_width=min_grid_w)
         grid = Gtk.Grid(column_spacing=4, row_spacing=4)
         area.set_child(grid)
         body.append(area)
@@ -493,8 +551,11 @@ class Workspace:
             return
         dialog, body, actions = self.note_dialog("Reading view", dismiss="Close")
         dialog.set_resizable(True)
-        dialog.set_default_size(740, 620)
+        self.fit_dialog(dialog, 740, 620)
         content = box(True, 12)
+        content.set_halign(Gtk.Align.CENTER)
+        content.set_margin_start(12)
+        content.set_margin_end(12)
         area = scroll(content)
         area.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         body.append(area)
@@ -516,6 +577,7 @@ class Workspace:
                 item = label("\n".join(pending).strip("\n"), "reading")
                 item.set_wrap(True)
                 item.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                item.set_max_width_chars(68)
                 item.set_selectable(True)
                 content.append(item)
                 pending.clear()
@@ -699,6 +761,9 @@ class Workspace:
     def search_notes(self):
         if self.focused:
             self.focus_mode()
+        if self.layout_mode == "compact":
+            self.compact_view = "list"
+            self._sync_responsive_layout()
         self.search.grab_focus()
 
     def highlight_result(self, row, note):

@@ -6,14 +6,32 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-from editor import Editor, Gdk, Gtk, Pango
+from editor import Editor, Gdk, Gtk, Pango, css_font_family, resolve_font_family
 from library import Library, export_html
-from widgets import box, button, clear, icon, label, menu, pad, refresh_themed_icons, scroll, separator
+from widgets import (
+    ResponsiveLayout,
+    box,
+    button,
+    clear,
+    icon,
+    label,
+    menu,
+    pad,
+    refresh_icon_scale,
+    refresh_themed_icons,
+    scroll,
+    separator,
+    text_scale,
+)
 from workspace import Workspace
 import daily
 
 HERE = Path(__file__).resolve().parent
 CONFIG = Path(GLib.get_user_config_dir()) / "penguin-notes" / "folder"
+COMPACT_BREAKPOINT = 680
+MEDIUM_BREAKPOINT = 980
+COMPACT_TOOLBAR_WIDTH = 500
+COMPACT_FIND_WIDTH = 440
 
 
 class Window(Workspace, Gtk.ApplicationWindow):
@@ -33,11 +51,17 @@ class Window(Workspace, Gtk.ApplicationWindow):
         self.theme = self.state.get("theme", "system")
         self.font_size = max(13, min(28, int(self.state.get("font_size", 16))))
         self.positions = self.state.get("positions", {})
-        self.family = self.state.get("family", "Default")
-        if self.family not in ("Default", "Inter Variable", "Noto Sans", "Serif", "Monospace"):
-            self.family = "Default"
+        self.family = resolve_font_family(self.state.get("family", "Default"))
         self.line_gap = self.state.get("line_gap", 8)
         self.hide_done = self.state.get("hide_done", True)
+        self.sidebar_pref = bool(self.state.get("sidebar", True))
+        self.sidebar_medium_override = None
+        self.layout_mode = "wide"
+        self.compact_view = "list"
+        self._responsive_pending = False
+        self._stay_in_list = False
+        self._compact_tools = False
+        self._compact_find = False
         self.backing_up = set()
         self.backup_timer = None
         self.dragged = self.saved_timeout = None
@@ -47,6 +71,9 @@ class Window(Workspace, Gtk.ApplicationWindow):
             Gtk.StyleContext.add_provider_for_display(
                 display, self.font_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
             )
+        self._dpi_handler = None
+        if settings := Gtk.Settings.get_default():
+            self._dpi_handler = settings.connect("notify::gtk-xft-dpi", self._on_dpi_changed)
         self.apply_theme(self.theme, save=False)
         self.apply_font_size(self.font_size, save=False)
         self.connect("close-request", self.on_close)
@@ -88,7 +115,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "width": width,
             "height": height,
             "maximized": self.is_maximized(),
-            "sidebar": self.side_before_focus if self.focused else self.side.get_visible(),
+            "sidebar": self.sidebar_pref,
             "sort_title": getattr(self, "sort_title", False),
             "theme": getattr(self, "theme", "system"),
             "font_size": getattr(self, "font_size", 16),
@@ -121,22 +148,32 @@ class Window(Workspace, Gtk.ApplicationWindow):
         return False
 
     def _cleanup_providers(self, *_):
+        if self._dpi_handler and (settings := Gtk.Settings.get_default()):
+            settings.disconnect(self._dpi_handler)
+            self._dpi_handler = None
         if display := Gdk.Display.get_default():
             Gtk.StyleContext.remove_provider_for_display(display, self.font_css)
+
+    def _on_dpi_changed(self, *_):
+        refresh_icon_scale()
+        self.apply_font_size(self.font_size, save=False)
 
     def apply_font_size(self, size, *, save=True):
         self.font_size = max(13, min(28, int(size)))
         source_size = max(12, self.font_size - 1)
-        family = f'font-family: "{self.family}";' if self.family != "Default" else ""
+        family = css_font_family(self.family)
+        editor_pt = self.font_size * 0.75
+        source_pt = source_size * 0.75
         self.font_css.load_from_string(
-            f".editor {{ font-size: {self.font_size}px; {family} }} "
-            f".editor.source {{ font-size: {source_size}px; }}"
+            f".editor {{ font-size: {editor_pt:.2f}pt; {family} }} "
+            f".editor.source {{ font-size: {source_pt:.2f}pt; }} "
+            f".reading {{ font-size: {editor_pt:.2f}pt; {family} }}"
         )
         if self.editor:
             self.editor.set_pixels_below_lines(self.line_gap)
             self.editor.set_pixels_inside_wrap(self.line_gap // 2)
             self.editor.b.get_tag_table().lookup("task").props.pixels_inside_wrap = self.line_gap // 2
-            self.editor.set_font_size(self.font_size)
+            self.editor.set_font_size(self.font_size, text_scale())
         if save:
             self.save_state()
 
@@ -283,13 +320,19 @@ class Window(Workspace, Gtk.ApplicationWindow):
 
     def build(self):
         root = box()
+        self.root = root
+        root.set_layout_manager(
+            ResponsiveLayout(
+                lambda: (
+                    max(200, min(400, self.state.get("sidebar_width", 220))),
+                    max(240, min(520, self.state.get("list_width", 278))),
+                )
+            )
+        )
         self.set_child(root)
         self.side = box(True, css="sidebar")
-        # Only the editor absorbs extra window width. Without explicit
-        # overrides, expanding labels propagate their requests to both panes.
         self.side.set_hexpand(False)
         self.resize_pane(self.side, "sidebar_width", 220, 400)
-        self.side.set_visible(self.state.get("sidebar", True))
         root.append(self.side)
         header = self.bar(self.side)
         header.add_css_class("pane-header")
@@ -297,6 +340,9 @@ class Window(Workspace, Gtk.ApplicationWindow):
         header.append(icon("penguin", 24))
         header.append(label("Penguin Notes", "brand-title", True))
         header.append(button("commands", "Commands and notes  Ctrl+K", self.commands, size=16))
+        self.side_controls = Gtk.WindowControls(side=Gtk.PackType.END, valign=Gtk.Align.CENTER)
+        self.side_controls.set_visible(False)
+        header.append(self.side_controls)
         self.nav = pad(box(True, 2), 10)
         self.nav.set_margin_top(14)
         self.nav.set_margin_bottom(10)
@@ -351,11 +397,14 @@ class Window(Workspace, Gtk.ApplicationWindow):
         )
         self.compose = button("square-pen", "New note  Ctrl+N", self.new, size=16)
         top.append(self.compose)
+        self.middle_controls = Gtk.WindowControls(side=Gtk.PackType.END, valign=Gtk.Align.CENTER)
+        self.middle_controls.set_visible(False)
+        top.append(self.middle_controls)
 
         search_wrap = pad(box(True), 12)
         search_wrap.set_margin_top(14)
         search_wrap.set_margin_bottom(6)
-        self.search = Gtk.SearchEntry(placeholder_text="Search notes…")
+        self.search = Gtk.SearchEntry(placeholder_text="Search notes…", width_chars=8)
         self.search_pending = None
         self.search.connect("changed", self.queue_search)
         search_wrap.append(self.search)
@@ -375,10 +424,14 @@ class Window(Workspace, Gtk.ApplicationWindow):
 
         main = box(True, css="paper")
         main.set_hexpand(True)
+        self.main = main
         root.append(main)
         tools = self.bar(main)
         tools.add_css_class("pane-header")
         tools.set_spacing(2)
+        self.back_btn = button("chevron-left", "Back to notes", self.back_to_list, size=16)
+        self.back_btn.set_visible(False)
+        tools.append(self.back_btn)
         tools.append(
             button("calendar-days", "Open today’s note  Ctrl+D", self.today, size=16)
         )
@@ -395,25 +448,29 @@ class Window(Workspace, Gtk.ApplicationWindow):
         aa = menu(None, "Text formatting", self.formats, "Aa")
         aa.add_css_class("aa-btn")
         self.tools.append(aa)
+        self._quick_format_widgets = []
         for name, tip, marker in [
             ("bold", "Bold  Ctrl+B", "**"),
             ("italic", "Italic  Ctrl+I", "*"),
         ]:
-            self.tools.append(
-                button(name, tip, lambda m=marker: self.editor.format(m), size=15)
-            )
-        self.tools.append(separator())
+            btn = button(name, tip, lambda m=marker: self.editor.format(m), size=15)
+            self.tools.append(btn)
+            self._quick_format_widgets.append(btn)
+        sep = separator()
+        self.tools.append(sep)
+        self._quick_format_widgets.append(sep)
         for name, tip, marker in [
             ("list-checks", "Checklist  Ctrl+Shift+C", "- [ ] "),
             ("list", "Bulleted list", "- "),
         ]:
-            self.tools.append(
-                button(name, tip, lambda m=marker: self.editor.format(m), size=15)
-            )
+            btn = button(name, tip, lambda m=marker: self.editor.format(m), size=15)
+            self.tools.append(btn)
+            self._quick_format_widgets.append(btn)
         self.source_btn = button(
             "code", "Toggle Markdown source  Ctrl+M", self.toggle_source, size=15
         )
         self.tools.append(self.source_btn)
+        self._quick_format_widgets.append(self.source_btn)
         tools.append(label("", expand=True))
         self.actions = menu("ellipsis", "Note actions", self.note_items, size=16)
         tools.append(self.actions)
@@ -431,15 +488,15 @@ class Window(Workspace, Gtk.ApplicationWindow):
         main.append(self.warning)
 
         self.find_bar = box(True, 6, "find-bar")
-        find_row = box(gap=6)
+        self.find_row = box(gap=6)
         self.replace_row = box(gap=6)
-        self.find_bar.append(find_row)
+        self.find_bar.append(self.find_row)
         self.find_bar.append(self.replace_row)
         self.find_bar.set_visible(False)
-        self.find_entry = Gtk.Entry(placeholder_text="Find in note…", hexpand=True)
+        self.find_entry = Gtk.Entry(placeholder_text="Find in note…", hexpand=True, width_chars=8)
         self.find_entry.connect("changed", lambda *_: self.update_find())
         self.find_count = label("", "find-count")
-        self.replace_entry = Gtk.Entry(placeholder_text="Replace with…", hexpand=True)
+        self.replace_entry = Gtk.Entry(placeholder_text="Replace with…", hexpand=True, width_chars=8)
         self.find_prev = button(None, "Previous match", lambda: self.step_find(-1), "‹")
         self.find_next = button(None, "Next match", lambda: self.step_find(1), "›")
         self.replace_btn = button(
@@ -451,11 +508,10 @@ class Window(Workspace, Gtk.ApplicationWindow):
         find_close = button(None, "Close  Esc", self.close_find, "✕")
         find_actions = box(gap=4)
         replace_actions = box(gap=4)
-        actions_width = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
-        actions_width.add_widget(find_actions)
-        actions_width.add_widget(replace_actions)
-        find_row.append(self.find_entry)
-        find_row.append(find_actions)
+        find_actions.set_halign(Gtk.Align.END)
+        replace_actions.set_halign(Gtk.Align.END)
+        self.find_row.append(self.find_entry)
+        self.find_row.append(find_actions)
         self.replace_row.append(self.replace_entry)
         self.replace_row.append(replace_actions)
         self.find_count.set_hexpand(True)
@@ -539,6 +595,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
         self.status_bar = box(gap=10, css="status-bar")
         self.status = label("", "status")
         self.status.set_ellipsize(Pango.EllipsizeMode.START)
+        self.status.set_width_chars(1)
         self.status.set_max_width_chars(45)
         self.status_bar.append(self.status)
         overlay = Gtk.Overlay()
@@ -548,6 +605,86 @@ class Window(Workspace, Gtk.ApplicationWindow):
         self.status_bar.set_can_target(False)
         overlay.add_overlay(self.status_bar)
         main.append(overlay)
+        self._sync_responsive_layout()
+
+    @staticmethod
+    def layout_mode_for(width):
+        if width < COMPACT_BREAKPOINT:
+            return "compact"
+        if width < MEDIUM_BREAKPOINT:
+            return "medium"
+        return "wide"
+
+    def do_size_allocate(self, width, height, baseline):
+        Gtk.Window.do_size_allocate(self, width, height, baseline)
+        if width <= 0 or not self.lib or not hasattr(self, "main"):
+            return
+        mode = self.layout_mode_for(width)
+        main_w = self.main.get_width() if self.main.get_visible() else width
+        compact_tools = main_w > 0 and main_w < COMPACT_TOOLBAR_WIDTH
+        compact_find = main_w > 0 and main_w < COMPACT_FIND_WIDTH
+        if (
+            mode != self.layout_mode
+            or compact_tools != self._compact_tools
+            or compact_find != self._compact_find
+        ) and not self._responsive_pending:
+            self._responsive_pending = True
+            GLib.idle_add(self._on_responsive_tick)
+
+    def _on_responsive_tick(self):
+        self._responsive_pending = False
+        if self.lib and hasattr(self, "main"):
+            self._sync_responsive_layout()
+        return False
+
+    def _sync_responsive_layout(self, width=None):
+        if not hasattr(self, "side"):
+            return
+        if width is None:
+            width = self.get_width() or self.get_default_size()[0] or 1190
+        previous = self.layout_mode
+        mode = self.layout_mode_for(width)
+        self.layout_mode = mode
+        if mode == "wide":
+            self.sidebar_medium_override = None
+        if mode == "compact" and previous != "compact":
+            self.compact_view = "editor" if self.note else "list"
+
+        if self.focused:
+            show_side, show_mid, show_main = False, False, True
+        elif mode == "compact":
+            show_side = self.compact_view == "sidebar"
+            show_mid = self.compact_view == "list"
+            show_main = self.compact_view == "editor"
+        elif mode == "medium":
+            show_side = bool(self.sidebar_medium_override)
+            show_mid, show_main = True, True
+        else:
+            show_side = self.sidebar_pref
+            show_mid, show_main = True, True
+
+        self.side.set_visible(show_side)
+        self.middle.set_visible(show_mid)
+        self.main.set_visible(show_main)
+        self.exit_focus.set_visible(self.focused)
+        self.back_btn.set_visible(mode == "compact" and not self.focused)
+        self.side_controls.set_visible(mode == "compact" and show_side)
+        self.middle_controls.set_visible(mode == "compact" and show_mid)
+
+        main_w = self.main.get_width() if show_main and self.main.get_width() > 0 else width
+        compact_tools = main_w < COMPACT_TOOLBAR_WIDTH
+        self._compact_tools = compact_tools
+        for widget in self._quick_format_widgets:
+            widget.set_visible(not compact_tools)
+        compact_find = main_w < COMPACT_FIND_WIDTH
+        self._compact_find = compact_find
+        orient = Gtk.Orientation.VERTICAL if compact_find else Gtk.Orientation.HORIZONTAL
+        self.find_row.set_orientation(orient)
+        self.replace_row.set_orientation(orient)
+
+    def back_to_list(self):
+        self.compact_view = "list"
+        self._sync_responsive_layout()
 
     def empty_action_clicked(self):
         if self.query:
@@ -585,7 +722,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             ("Set up global capture…", self.global_capture),
             ("New folder…", self.new_folder),
             (theme_label, lambda: self.apply_theme(next_theme)),
-            (f"Larger text  ({self.font_size}px)", lambda: self.adjust_font(1)),
+            (f"Larger text  ({self.font_size}pt)", lambda: self.adjust_font(1)),
             ("Smaller text", lambda: self.adjust_font(-1)),
             ("Reset text size", self.reset_font),
             ("Reload from disk", self.reload),
@@ -663,8 +800,16 @@ class Window(Workspace, Gtk.ApplicationWindow):
         if self.focused:
             self.focus_mode()
             return
-        self.side.set_visible(not self.side.get_visible())
-        self.state["sidebar"] = self.side.get_visible()
+        if self.layout_mode == "compact":
+            self.compact_view = "list" if self.compact_view == "sidebar" else "sidebar"
+            self._sync_responsive_layout()
+            return
+        if self.layout_mode == "medium":
+            self.sidebar_medium_override = not self.side.get_visible()
+            self._sync_responsive_layout()
+            return
+        self.sidebar_pref = not self.sidebar_pref
+        self._sync_responsive_layout()
         self.save_state()
 
     def toggle_source(self):
@@ -683,6 +828,12 @@ class Window(Workspace, Gtk.ApplicationWindow):
         )("active")
         self.editor.render()
         self.update_status()
+        if self.layout_mode == "compact" and note is not None and not self._stay_in_list:
+            self.compact_view = "editor"
+            self._sync_responsive_layout()
+        elif self.layout_mode == "compact" and note is None and self.compact_view == "editor":
+            self.compact_view = "list"
+            self._sync_responsive_layout()
         self.editor.grab_focus()
 
     def folder_name(self, path):
@@ -752,18 +903,18 @@ class Window(Workspace, Gtk.ApplicationWindow):
         tags = sorted(set().union(*(n.tags for n in active)))
         if tags:
             self.nav.append(label("Tags", "section"))
-            wrap = box(True, 5)
-            wrap.set_margin_start(4)
-            wrap.set_margin_end(4)
-            row = None
-            row_chars = 0
-            max_chars = 22
+            flow = Gtk.FlowBox(
+                selection_mode=Gtk.SelectionMode.NONE,
+                homogeneous=False,
+                row_spacing=5,
+                column_spacing=5,
+                min_children_per_line=1,
+                max_children_per_line=12,
+            )
+            flow.add_css_class("tag-flow")
+            flow.set_margin_start(4)
+            flow.set_margin_end(4)
             for tag in tags:
-                chip_len = len(tag) + 3
-                if row is None or row_chars + chip_len > max_chars:
-                    row = box(gap=5)
-                    wrap.append(row)
-                    row_chars = 0
                 chip = button(
                     None, "#" + tag, lambda t=tag: self.navigate("#" + t), "#" + tag
                 )
@@ -774,9 +925,10 @@ class Window(Workspace, Gtk.ApplicationWindow):
                 if self.scope == "#" + tag:
                     chip.add_css_class("chosen")
                 self.nav_buttons["#" + tag] = chip
-                row.append(chip)
-                row_chars += chip_len
-            self.nav.append(wrap)
+                flow.append(chip)
+                if flow_child := chip.get_parent():
+                    flow_child.set_focusable(False)
+            self.nav.append(flow)
 
     def matches(self):
         scope = self.scope
@@ -990,9 +1142,16 @@ class Window(Workspace, Gtk.ApplicationWindow):
             row.set_tooltip_text(key)
 
     def navigate(self, scope):
+        if self.layout_mode == "compact" and self.compact_view == "sidebar":
+            self.compact_view = "list"
+            self._sync_responsive_layout()
         if scope == self.scope and not self.search.get_text():
             return
-        self.select_scope(scope, self.note, refresh=False)
+        self._stay_in_list = self.layout_mode == "compact"
+        try:
+            self.select_scope(scope, self.note, refresh=False)
+        finally:
+            self._stay_in_list = False
 
     def select_scope(self, scope, preferred=None, *, refresh=True):
         if not self.flush():
@@ -1090,6 +1249,12 @@ class Window(Workspace, Gtk.ApplicationWindow):
             if self.find_bar.get_visible():
                 self.update_find_count()
         self.update_status()
+        if self.layout_mode == "compact" and note is not None and not self._stay_in_list:
+            self.compact_view = "editor"
+            self._sync_responsive_layout()
+        elif self.layout_mode == "compact" and note is None and self.compact_view == "editor":
+            self.compact_view = "list"
+            self._sync_responsive_layout()
 
     def update_status(self):
         if not self.note:
@@ -1191,15 +1356,34 @@ class Window(Workspace, Gtk.ApplicationWindow):
         if daily:
             self.flush()
         self.update_status()
+        if self.layout_mode == "compact" and note is not None and not self._stay_in_list:
+            self.compact_view = "editor"
+            self._sync_responsive_layout()
+        elif self.layout_mode == "compact" and note is None and self.compact_view == "editor":
+            self.compact_view = "list"
+            self._sync_responsive_layout()
 
     def today(self):
         self.new(True)
 
+    def fit_dialog(self, dialog, width, height=-1):
+        scale = text_scale()
+        parent_w = self.get_width() or self.get_default_size()[0] or 1190
+        parent_h = self.get_height() or self.get_default_size()[1] or 775
+        max_w = max(280, parent_w - 32)
+        target_w = min(max_w, round(width * min(scale, 1.35)))
+        target_h = -1
+        if height > 0:
+            max_h = max(240, parent_h - 32)
+            target_h = min(max_h, round(height * min(scale, 1.25)))
+        dialog.set_default_size(target_w, target_h)
+
     def note_dialog(self, title, detail=None, dismiss="Cancel"):
         dialog = Gtk.Window(
             title=title, transient_for=self, modal=True, resizable=False,
-            destroy_with_parent=True, default_width=416,
+            destroy_with_parent=True,
         )
+        self.fit_dialog(dialog, 416)
         dialog.set_titlebar(Gtk.Box(visible=False))
         dialog.add_css_class("note-dialog")
         if self.has_css_class("dark"):
@@ -1238,7 +1422,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
     def prompt_name(self, title, placeholder, submit_label, on_submit, initial="",
                     detail=None, suggestion=None):
         dialog, body, actions = self.note_dialog(title, detail)
-        name = Gtk.Entry(placeholder_text=placeholder, width_chars=30, text=initial)
+        name = Gtk.Entry(placeholder_text=placeholder, width_chars=18, hexpand=True, text=initial)
         body.append(name)
         if suggestion:
             body.append(button(None, suggestion, lambda: name.set_text(suggestion), "Use note title"))
@@ -1387,6 +1571,12 @@ class Window(Workspace, Gtk.ApplicationWindow):
         self.refresh_rewrites(previous_errors)
         self.list_notes(self.matches())
         self.update_status()
+        if self.layout_mode == "compact" and note is not None and not self._stay_in_list:
+            self.compact_view = "editor"
+            self._sync_responsive_layout()
+        elif self.layout_mode == "compact" and note is None and self.compact_view == "editor":
+            self.compact_view = "list"
+            self._sync_responsive_layout()
 
     def duplicate_note(self):
         if not self.note or not self.flush():

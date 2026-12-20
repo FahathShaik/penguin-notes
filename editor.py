@@ -6,8 +6,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
+gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gtk, Pango
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Graphene, Gsk, Gtk, Pango, PangoCairo
 
 LIST = re.compile(r"^(\s*)([-*] (?:\[[ xX]\] )?|\d+\. )")
 QUOTE = re.compile(r"^>\s?")
@@ -23,10 +24,79 @@ CHECKED = re.compile(r"\[[xX]\]")
 MARKER_SCALE = 0.42
 BOX_SIZE = 18
 MIN_MARGIN = 36
+COMPACT_MARGIN = 16
 MAX_CONTENT_WIDTH = 720
+MAX_SCALED_WIDTH = 1040
 LIGHT_BG = "#ffffff"
 DARK_BG = "#1c1e24"
 STYLES = {"**": "bold", "*": "italic", "~~": "strike", "`": "code"}
+FONT_PRESETS = ("Default", "Serif", "Monospace")
+
+
+def installed_font_families():
+    font_map = PangoCairo.font_map_get_default()
+    if not font_map:
+        return []
+    seen = set()
+    names = []
+    for family in font_map.list_families():
+        name = family.get_name()
+        key = name.casefold()
+        if name and key not in seen:
+            seen.add(key)
+            names.append(name)
+    return sorted(names, key=str.casefold)
+
+
+def font_choices(installed=None):
+    families = installed_font_families() if installed is None else installed
+    choices = list(FONT_PRESETS)
+    seen = {name.casefold() for name in choices}
+    for preferred in ("Inter Variable", "Noto Sans", "Adwaita Sans"):
+        for family in families:
+            if family.casefold() == preferred.casefold() and family.casefold() not in seen:
+                choices.append(family)
+                seen.add(family.casefold())
+    for family in families:
+        if family.casefold() not in seen:
+            choices.append(family)
+            seen.add(family.casefold())
+    return choices
+
+
+def resolve_font_family(name, choices=None):
+    if not isinstance(name, str) or not name.strip():
+        return "Default"
+    options = font_choices() if choices is None else choices
+    target = name.strip().casefold()
+    for option in options:
+        if option.casefold() == target:
+            return option
+    return "Default"
+
+
+def css_font_family(name):
+    if not name or name == "Default":
+        return ""
+    if name == "Serif":
+        return "font-family: serif;"
+    if name == "Monospace":
+        return "font-family: monospace;"
+    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'font-family: "{escaped}", sans-serif;'
+
+
+def adaptive_margins(width, effective_font=16.0, source=False):
+    if width <= 0:
+        return MIN_MARGIN
+    if width >= 540:
+        min_margin = MIN_MARGIN
+    else:
+        min_margin = max(COMPACT_MARGIN, round(COMPACT_MARGIN + max(0, width - 320) * (MIN_MARGIN - COMPACT_MARGIN) / 220))
+    if source:
+        return min_margin
+    max_width = min(MAX_SCALED_WIDTH, round(MAX_CONTENT_WIDTH * max(1.0, effective_font / 16.0)))
+    return max(min_margin, (width - max_width) // 2)
 
 
 class Editor(Gtk.TextView):
@@ -42,6 +112,7 @@ class Editor(Gtk.TextView):
         )
         self.add_css_class("editor")
         self.box_size = BOX_SIZE
+        self._effective_font = 16.0
         self._last_margin = -1
         self._on_margin = on_margin
         self._dark = False
@@ -147,10 +218,7 @@ class Editor(Gtk.TextView):
         width = self.get_width()
         if width <= 0:
             return
-        if self.source:
-            margin = MIN_MARGIN
-        else:
-            margin = max(MIN_MARGIN, (width - MAX_CONTENT_WIDTH) // 2)
+        margin = adaptive_margins(width, self._effective_font, self.source)
         if margin == self._last_margin:
             return
         self._last_margin = margin
@@ -216,10 +284,13 @@ class Editor(Gtk.TextView):
                 tag.set_property(prop, value)
         self.queue_draw()
 
-    def set_font_size(self, size):
-        self.box_size = max(15, round(size * 1.08))
-        self.b.get_tag_table().lookup("grid-row").props.pixels_below_lines = size + 22
+    def set_font_size(self, size, scale=1.0):
+        effective = max(12.0, size * scale)
+        self._effective_font = effective
+        self.box_size = max(15, round(effective * 1.08))
+        self.b.get_tag_table().lookup("grid-row").props.pixels_below_lines = round(effective) + 22
         self.measure_task_indent()
+        self._update_margins()
         self.queue_draw()
 
     def measure_task_indent(self, *_):
