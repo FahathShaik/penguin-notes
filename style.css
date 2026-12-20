@@ -11,7 +11,7 @@ window,
 
 window {
   font-family: "Google Sans Flex", "Inter Variable", "Inter", "Adwaita Sans", "Noto Sans", sans-serif;
-  font-size: 14px;
+  font-size: 10.5pt;
 }
 
 /* Buttons & interactive controls */
@@ -20,10 +20,10 @@ button {
   box-shadow: none;
   border: 1px solid transparent;
   color: #3f4654;
-  border-radius: 7px;
-  min-height: 28px;
-  min-width: 28px;
-  padding: 2px 4px;
+  border-radius: 0.5rem;
+  min-height: 2rem;
+  min-width: 2rem;
+  padding: 0.15rem 0.3rem;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
@@ -62,8 +62,8 @@ button:disabled {
 
 /* Unified header chrome */
 .bar {
-  padding: 8px 12px;
-  min-height: 40px;
+  padding: 0.5rem 0.75rem;
+  min-height: 2.85rem;
 }
 
 .pane-header {
@@ -79,57 +79,57 @@ button:disabled {
 }
 
 .brand-title {
-  font-size: 15px;
+  font-size: 1.071rem;
   font-weight: 600;
   color: #181b20;
 }
 
 .pane-title {
-  font-size: 15px;
+  font-size: 1.071rem;
   font-weight: 600;
   color: #181b20;
 }
 
 .count-badge {
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 600;
   color: #646d7d;
   background: rgba(15, 23, 42, 0.06);
   border-radius: 999px;
-  padding: 1px 7px;
-  min-height: 16px;
+  padding: 0.07rem 0.5rem;
+  min-height: 1.15rem;
 }
 
 /* Sidebar navigation */
 .section {
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 600;
   color: #626c7d;
   letter-spacing: 0.02em;
-  margin: 18px 12px 6px;
+  margin: 1.25rem 0.85rem 0.4rem;
 }
 
 .folder-heading {
-  margin: 14px 2px 2px;
-  padding-top: 8px;
+  margin: 1rem 2px 2px;
+  padding-top: 0.55rem;
   border-top: 1px solid rgba(128, 140, 160, 0.18);
 }
 
 .folder-heading .section {
-  margin: 0 10px;
+  margin: 0 0.7rem;
 }
 
 .folder-heading button {
-  min-width: 26px;
-  min-height: 26px;
+  min-width: 1.85rem;
+  min-height: 1.85rem;
   padding: 1px 3px;
 }
 
 .folder {
-  padding: 3px 10px;
-  min-height: 30px;
-  border-radius: 7px;
-  font-size: 14px;
+  padding: 0.22rem 0.7rem;
+  min-height: 2.15rem;
+  border-radius: 0.5rem;
+  font-size: 1rem;
   font-weight: 500;
   color: #3f4654;
 }
@@ -147,7 +147,7 @@ button:disabled {
 }
 
 .nav-count {
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 500;
   color: #687284;
 }
@@ -157,14 +157,21 @@ button:disabled {
 }
 
 /* Sidebar tags */
+.tag-flow flowboxchild {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+}
+
 .chip {
   background: #e9ecf1;
   border: 1px solid transparent;
   color: #4b5465;
   border-radius: 999px;
-  padding: 2px 9px;
-  min-height: 24px;
-  font-size: 12px;
+  padding: 0.15rem 0.65rem;
+  min-height: 1.7rem;
+  font-size: 0.857rem;
   font-weight: 500;
 }
 
@@ -183,25 +190,25 @@ button:disabled {
 /* Sidebar footer */
 .sidebar-footer {
   border-top: 1px solid #e4e6eb;
-  padding: 7px 10px;
+  padding: 0.5rem 0.7rem;
 }
 
 .library-btn {
-  padding: 4px 8px;
-  min-height: 30px;
-  border-radius: 7px;
+  padding: 0.28rem 0.55rem;
+  min-height: 2.15rem;
+  border-radius: 0.5rem;
 }
 
 .footer-label {
-  font-size: 14px;
+  font-size: 1rem;
   font-weight: 500;
   color: #4b5465;
 }
 
 .theme-toggle {
-  min-width: 30px;
-  min-height: 30px;
-  border-radius: 7px;
+  min-width: 2.15rem;
+  min-height: 2.15rem;
+  border-radius: 0.5rem;
 }
 
 /* Search field */
@@ -212,10 +219,10 @@ searchentry {
   border: 1px solid #dfe3ea;
   outline: none;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-  border-radius: 8px;
-  padding: 3px 10px;
-  min-height: 30px;
-  font-size: 14px;
+  border-radius: 0.55rem;
+  padding: 0.22rem 0.7rem;
+  min-height: 2.15rem;
+  font-size: 1rem;
 }
 
 entry:focus-within,
@@ -226,25 +233,25 @@ searchentry:focus-within {
 
 /* Note list */
 .note-group {
-  margin: 6px 0 0;
-  padding: 0 13px;
-  min-height: 26px;
+  margin: 0.42rem 0 0;
+  padding: 0 0.92rem;
+  min-height: 1.85rem;
 }
 
 .note + .note-group {
-  margin-top: 12px;
+  margin-top: 0.85rem;
 }
 
 .group {
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 600;
   color: #626c7d;
   letter-spacing: 0.02em;
 }
 
 .note {
-  padding: 10px 13px;
-  border-radius: 9px;
+  padding: 0.7rem 0.92rem;
+  border-radius: 0.65rem;
   border: 1px solid transparent;
   background: transparent;
 }
@@ -260,7 +267,7 @@ searchentry:focus-within {
 
 .note-title {
   font-weight: 600;
-  font-size: 15px;
+  font-size: 1.071rem;
   color: #181b20;
 }
 
@@ -270,7 +277,7 @@ searchentry:focus-within {
 
 .preview {
   color: #646d7d;
-  font-size: 14px;
+  font-size: 1rem;
   font-weight: 400;
 }
 
@@ -285,7 +292,7 @@ searchentry:focus-within {
 .note-date,
 .note-folder {
   color: #687284;
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 500;
 }
 
@@ -296,24 +303,24 @@ searchentry:focus-within {
 
 .dim {
   color: #626c7d;
-  font-size: 13px;
+  font-size: 0.929rem;
 }
 
 .big {
-  font-size: 18px;
+  font-size: 1.286rem;
   font-weight: 600;
   color: #181b20;
 }
 
 /* Formatting strip */
 .paper .bar button:not(.action) {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 2rem;
+  min-height: 2rem;
   padding: 1px;
 }
 
 .toolbar-group button {
-  border-radius: 7px;
+  border-radius: 0.5rem;
 }
 
 .toolbar-group button:hover {
@@ -327,41 +334,41 @@ searchentry:focus-within {
 }
 
 .aa-btn button {
-  font-size: 13px;
+  font-size: 0.929rem;
   font-weight: 600;
   color: #2f3542;
-  min-width: 30px;
+  min-width: 2.15rem;
 }
 
 .toolbar-sep {
   min-width: 1px;
-  min-height: 15px;
+  min-height: 1.05rem;
   background: #dfe2e9;
   margin: 0 3px;
 }
 
 /* Editor canvas & metadata */
 .note-meta {
-  padding: 24px 0 2px;
+  padding: 1.7rem 0 0.15rem;
 }
 
 .date {
   color: #687284;
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 500;
 }
 
 .state-pill {
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 600;
   color: #1d4ed8;
   background: #e8f0fe;
   border-radius: 999px;
-  padding: 1px 8px;
+  padding: 0.07rem 0.55rem;
 }
 
 .editor {
-  font-size: 16px;
+  font-size: 12pt;
   caret-color: #2563eb;
 }
 
@@ -372,7 +379,7 @@ searchentry:focus-within {
 
 .editor.source {
   font-family: "JetBrains Mono", "Fira Code", monospace;
-  font-size: 14px;
+  font-size: 10.5pt;
 }
 
 /* Popover menus */
@@ -381,16 +388,16 @@ popover contents {
   background: #ffffff;
   color: #1f2430;
   border: 1px solid #e2e5ec;
-  border-radius: 10px;
+  border-radius: 0.7rem;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
   padding: 5px;
 }
 
 .action {
-  padding: 3px 10px;
-  min-height: 28px;
-  border-radius: 6px;
-  font-size: 13px;
+  padding: 0.22rem 0.7rem;
+  min-height: 2rem;
+  border-radius: 0.45rem;
+  font-size: 0.929rem;
   color: #2f3542;
 }
 
@@ -405,10 +412,10 @@ popover contents {
   color: #ffffff;
   border: 1px solid #1d4ed8;
   font-weight: 600;
-  font-size: 14px;
-  border-radius: 8px;
-  padding: 4px 18px;
-  min-height: 30px;
+  font-size: 1rem;
+  border-radius: 0.55rem;
+  padding: 0.28rem 1.25rem;
+  min-height: 2.15rem;
   box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
 }
 
@@ -422,14 +429,14 @@ popover contents {
 }
 
 .welcome {
-  font-size: 26px;
+  font-size: 1.857rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: #181b20;
 }
 
 .welcome-sub {
-  font-size: 14px;
+  font-size: 1rem;
   color: #646d7d;
 }
 
@@ -438,47 +445,47 @@ popover contents {
   color: #92400e;
   background: #fef3c7;
   border-bottom: 1px solid #fde68a;
-  font-size: 13px;
-  padding: 7px 16px;
+  font-size: 0.929rem;
+  padding: 0.5rem 1.15rem;
 }
 
 .status-bar {
   border-top: 1px solid #eef0f4;
   background: #fcfcfd;
-  padding: 5px 16px;
-  min-height: 26px;
+  padding: 0.35rem 1rem;
+  min-height: 1.85rem;
 }
 
 .status {
   color: #687284;
-  font-size: 12px;
+  font-size: 0.857rem;
   font-weight: 500;
 }
 
 .find-bar {
   background: #f8f9fb;
   border-bottom: 1px solid #e6e8ed;
-  padding: 7px 14px;
+  padding: 0.5rem 0.9rem;
 }
 
 .find-bar entry {
-  padding: 3px 9px;
-  min-height: 26px;
-  font-size: 13px;
+  padding: 0.22rem 0.65rem;
+  min-height: 1.85rem;
+  font-size: 0.929rem;
 }
 
 .find-bar button {
-  padding: 3px 8px;
-  min-width: 18px;
-  min-height: 26px;
-  font-size: 13px;
+  padding: 0.22rem 0.55rem;
+  min-width: 1.4rem;
+  min-height: 1.85rem;
+  font-size: 0.929rem;
   font-weight: 500;
 }
 
 .find-count {
   color: #646d7d;
-  font-size: 12px;
-  min-width: 56px;
+  font-size: 0.857rem;
+  min-width: 3rem;
 }
 
 /* Use one hover surface for each native window control. */
@@ -487,9 +494,9 @@ windowcontrols {
 }
 
 windowcontrols button {
-  min-width: 30px;
-  min-height: 30px;
-  border-radius: 8px;
+  min-width: 2.15rem;
+  min-height: 2.15rem;
+  border-radius: 0.55rem;
   padding: 0;
   margin: 0;
 }
@@ -833,16 +840,16 @@ window.dark.note-dialog {
 }
 
 .dialog-body {
-  padding: 24px;
+  padding: 1.5rem;
 }
 
 .dialog-title {
-  font-size: 20px;
+  font-size: 1.429rem;
   font-weight: 600;
 }
 
 .dialog-detail {
-  font-size: 15px;
+  font-size: 1.071rem;
   line-height: 1.45;
   color: #535e70;
 }
@@ -852,16 +859,16 @@ window.dark .dialog-detail {
 }
 
 .dialog-actions {
-  margin-top: 8px;
+  margin-top: 0.55rem;
 }
 
 .dialog-actions button {
-  min-width: 60px;
-  min-height: 30px;
+  min-width: 4.2rem;
+  min-height: 2.15rem;
   border: 1px solid transparent;
   box-shadow: none;
-  padding: 4px 16px;
-  border-radius: 9px;
+  padding: 0.28rem 1.1rem;
+  border-radius: 0.65rem;
   font-weight: 600;
 }
 
@@ -894,7 +901,7 @@ window.dark .dialog-actions button.destructive:hover {
 
 .validation {
   color: #b62438;
-  font-size: 13px;
+  font-size: 0.929rem;
 }
 
 window.dark .validation {
@@ -918,8 +925,8 @@ window.dark .dialog-actions button.primary:disabled {
   color: inherit;
 }
 .picker row {
-  padding: 9px 12px;
-  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.55rem;
 }
 .picker row:hover, .folder:drop(active) {
   background: rgba(76, 140, 255, 0.12);
@@ -928,17 +935,32 @@ window.dark .dialog-actions button.primary:disabled {
   background: rgba(76, 140, 255, 0.22);
 }
 .capture {
-  border-radius: 9px;
+  border-radius: 0.65rem;
   border: 1px solid #8998ac;
-  padding: 12px;
-  font-size: 16px;
+  padding: 0.85rem;
+  font-size: 1.143rem;
 }
 .reading {
-  font-size: 16px;
+  font-size: 12pt;
   line-height: 1.6;
 }
+.typo-preview-box {
+  background: #f8f9fb;
+  border: 1px solid #e2e5ec;
+  border-radius: 0.7rem;
+  padding: 0.9rem 1.1rem;
+}
+window.dark .typo-preview-box {
+  background: #181a20;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.typo-preview-view,
+.typo-preview-view text {
+  background: transparent;
+  color: inherit;
+}
 .table-cell {
-  padding: 9px 12px;
+  padding: 0.65rem 0.85rem;
   border: 1px solid rgba(128, 140, 160, 0.24);
 }
 .table-heading {
@@ -946,8 +968,7 @@ window.dark .dialog-actions button.primary:disabled {
   background: rgba(76, 140, 255, 0.12);
 }
 .status-bar {
-  margin: 14px;
+  margin: 0.85rem;
   border: 1px solid rgba(128, 140, 160, 0.22);
-  border-radius: 12px;
+  border-radius: 0.85rem;
 }
-.status { min-width: 200px; }

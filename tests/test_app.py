@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import penguin as app
+from editor import adaptive_margins, css_font_family, font_choices, resolve_font_family
+from widgets import text_scale
 
 
 class WindowTests(unittest.TestCase):
@@ -448,3 +450,161 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(row.get_visible())
         w.group_cache["Today"].emit("clicked")
         self.assertTrue(row.get_visible())
+
+    @staticmethod
+    def _pump(ms=70):
+        loop = app.GLib.MainLoop()
+        app.GLib.timeout_add(ms, loop.quit)
+        loop.run()
+
+    def test_font_discovery_fallback_and_typography_persistence(self):
+        choices = font_choices(["DejaVu Sans", "serif", "Noto Sans", "DejaVu Sans"])
+        self.assertEqual(choices[:3], ["Default", "Serif", "Monospace"])
+        self.assertEqual(choices.count("DejaVu Sans"), 1)
+        self.assertEqual(resolve_font_family("dejavu sans", choices), "DejaVu Sans")
+        self.assertEqual(resolve_font_family("Missing Font Family", choices), "Default")
+        self.assertEqual(css_font_family("Default"), "")
+        self.assertEqual(css_font_family("Serif"), "font-family: serif;")
+        self.assertEqual(css_font_family('My "Font"'), 'font-family: "My \\"Font\\"", sans-serif;')
+
+        w = self.w
+        w.family = resolve_font_family("Monospace")
+        w.line_gap = 12
+        w.apply_font_size(20)
+        w.save_state()
+
+        cfg = self.root / "saved_font_cfg"
+        cfg.write_text(str(self.root))
+        with patch.object(app, "CONFIG", cfg):
+            w2 = app.Window(None)
+            self.addCleanup(w2.destroy)
+            self.assertEqual(w2.family, "Monospace")
+            self.assertEqual(w2.font_size, 20)
+            self.assertEqual(w2.line_gap, 12)
+
+    def test_system_text_scaling_updates_editor_icons_and_tag_flow(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Tags\n#alpha #beta #gamma #delta")
+        w.flush()
+        flow = w.nav.get_last_child()
+        self.assertIsInstance(flow, app.Gtk.FlowBox)
+        self.assertIn("#alpha", w.nav_buttons)
+        self.assertIn("#delta", w.nav_buttons)
+
+        settings = app.Gtk.Settings.get_default()
+        original_dpi = settings.get_property("gtk-xft-dpi")
+        self.addCleanup(settings.set_property, "gtk-xft-dpi", original_dpi)
+
+        settings.set_property("gtk-xft-dpi", 98304)
+        self._pump(40)
+        base_scale = text_scale()
+        base_box = self.e.box_size
+        base_icon = w.compose.get_child().get_pixel_size()
+
+        settings.set_property("gtk-xft-dpi", int(96 * 1.5 * 1024))
+        self._pump(40)
+        self.assertAlmostEqual(text_scale(), 1.5, places=2)
+        self.assertGreater(self.e.box_size, base_box)
+        self.assertGreater(w.compose.get_child().get_pixel_size(), base_icon)
+        self.assertGreater(base_scale, 0)
+
+    def test_responsive_breakpoints_and_compact_navigation(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("First note")
+        w.flush()
+
+        # Breakpoint transitions preserve the user's wide sidebar preference.
+        w._sync_responsive_layout(1190)
+        self.assertEqual(w.layout_mode, "wide")
+        self.assertTrue(w.side.get_visible())
+        w._sync_responsive_layout(800)
+        self.assertEqual(w.layout_mode, "medium")
+        self.assertFalse(w.side.get_visible())
+        w._sync_responsive_layout(440)
+        self.assertEqual(w.layout_mode, "compact")
+        w._sync_responsive_layout(1190)
+        self.assertEqual(w.layout_mode, "wide")
+        self.assertTrue(w.side.get_visible())
+        self.assertFalse(w.back_btn.get_visible())
+
+        w.present()
+        self._pump(80)
+        self.assertEqual(w.layout_mode, "wide")
+        self.assertTrue(w.side.get_visible())
+        self.assertTrue(w.middle.get_visible())
+        self.assertTrue(w.main.get_visible())
+
+        cfg = self.root / "resp_cfg"
+        cfg.write_text(str(self.root))
+        with patch.object(app, "CONFIG", cfg):
+            w_med = app.Window(None)
+            self.addCleanup(w_med.destroy)
+            w_med.set_default_size(800, 600)
+            w_med.present()
+            self._pump(90)
+            self.assertEqual(w_med.layout_mode, "medium")
+            self.assertFalse(w_med.side.get_visible())
+            self.assertTrue(w_med.middle.get_visible())
+            self.assertTrue(w_med.main.get_visible())
+            w_med.toggle_side()
+            self.assertTrue(w_med.side.get_visible())
+
+            w_compact = app.Window(None)
+            self.addCleanup(w_compact.destroy)
+            w_compact.set_default_size(440, 560)
+            w_compact.present()
+            self._pump(90)
+            self.assertEqual(w_compact.layout_mode, "compact")
+            self.assertLessEqual(w_compact.get_width(), 460)
+            self.assertTrue(w_compact.main.get_visible())
+            self.assertFalse(w_compact.middle.get_visible())
+            self.assertTrue(w_compact.back_btn.get_visible())
+            self.assertFalse(w_compact._quick_format_widgets[0].get_visible())
+
+            w_compact.back_btn.emit("clicked")
+            self._pump(40)
+            self.assertTrue(w_compact.middle.get_visible())
+            self.assertTrue(w_compact.middle_controls.get_visible())
+            self.assertFalse(w_compact.main.get_visible())
+
+            w_compact.toggle_side()
+            self._pump(40)
+            self.assertTrue(w_compact.side.get_visible())
+            self.assertTrue(w_compact.side_controls.get_visible())
+
+            w_compact.navigate(None)
+            self._pump(40)
+            self.assertTrue(w_compact.middle.get_visible())
+            self.assertFalse(w_compact.side.get_visible())
+
+    def test_narrow_find_bar_and_dialog_clamping(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Find me here")
+        w.flush()
+        w.set_default_size(400, 520)
+        w.present()
+        self._pump(90)
+
+        w.open_find(replace=True)
+        self._pump(60)
+        self.assertEqual(w.find_row.get_orientation(), app.Gtk.Orientation.VERTICAL)
+        self.assertEqual(w.replace_row.get_orientation(), app.Gtk.Orientation.VERTICAL)
+        w.close_find()
+
+        w.preview()
+        self._pump(60)
+        dialogs = [t for t in app.Gtk.Window.list_toplevels() if t is not w and t.get_visible()]
+        self.assertEqual(len(dialogs), 1)
+        self.assertLessEqual(dialogs[0].get_width(), w.get_width())
+        dialogs[0].destroy()
+
+    def test_adaptive_editor_margins_scale_with_width_and_font_size(self):
+        self.assertEqual(adaptive_margins(400, 16.0), 23)
+        self.assertEqual(adaptive_margins(320, 16.0), 16)
+        self.assertEqual(adaptive_margins(1000, 16.0), 140)
+        # Larger text widens the comfortable reading measure instead of wrapping early.
+        self.assertLess(adaptive_margins(1200, 24.0), adaptive_margins(1200, 16.0))
+        self.assertEqual(adaptive_margins(1000, 24.0, source=True), 36)

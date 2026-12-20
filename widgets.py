@@ -1,9 +1,81 @@
 """Shared GTK controls and cached icons."""
 from pathlib import Path
 
-from editor import Gtk, Gdk, Pango, GLib
+from editor import Gtk, Gdk, Gsk, Graphene, Pango, GLib
 
 HERE = Path(__file__).resolve().parent
+
+
+def text_scale():
+    """Return the active GTK text scale relative to 96 DPI (1.0)."""
+    settings = Gtk.Settings.get_default()
+    dpi = settings.get_property("gtk-xft-dpi") if settings else -1
+    if dpi and dpi > 0:
+        return max(0.75, min(3.0, dpi / 98304.0))
+    return 1.0
+
+
+class ResponsiveLayout(Gtk.LayoutManager):
+    """Allocate the three workspace panes with adaptive width breakpoints."""
+
+    def __init__(self, width_getter):
+        super().__init__()
+        self._width_getter = width_getter
+
+    def do_measure(self, widget, orientation, for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return (340, 1190, -1, -1)
+        min_h, nat_h = 260, 775
+        child = widget.get_first_child()
+        while child:
+            if child.should_layout():
+                c_min, c_nat, _, _ = child.measure(Gtk.Orientation.VERTICAL, -1)
+                min_h = max(min_h, c_min)
+                nat_h = max(nat_h, c_nat)
+            child = child.get_next_sibling()
+        return (min_h, nat_h, -1, -1)
+
+    def do_allocate(self, widget, width, height, baseline):
+        children = []
+        child = widget.get_first_child()
+        while child:
+            if child.should_layout():
+                children.append(child)
+            child = child.get_next_sibling()
+        if not children or width <= 0 or height <= 0:
+            return
+        if len(children) == 1:
+            children[0].allocate(width, height, baseline, None)
+            return
+
+        side_w_pref, mid_w_pref = self._width_getter()
+        # Identify panes by child order: [side, middle, main] when visible.
+        if len(children) == 2:
+            first, second = children
+            if first.has_css_class("sidebar"):
+                first_w = min(side_w_pref, max(160, round(width * 0.42)))
+            else:
+                first_w = min(mid_w_pref, max(200, round(width * 0.40)))
+            first_w = max(1, min(first_w, max(1, width - 220)))
+            second_w = max(1, width - first_w)
+            widths = [first_w, second_w]
+        else:
+            side_w = min(side_w_pref, max(160, round(width * 0.28)))
+            mid_w = min(mid_w_pref, max(200, round(width * 0.34)))
+            min_main = 260 if width < 980 else 320
+            if width - side_w - mid_w < min_main:
+                avail = max(320, width - min_main)
+                total = max(1, side_w + mid_w)
+                side_w = max(150, round(side_w * avail / total))
+                mid_w = max(170, avail - side_w)
+            main_w = max(1, width - side_w - mid_w)
+            widths = [side_w, mid_w, main_w]
+
+        x = 0
+        for child, w in zip(children, widths):
+            transform = Gsk.Transform.new().translate(Graphene.Point().init(x, 0)) if x else None
+            child.allocate(w, height, baseline, transform)
+            x += w
 
 
 def box(vertical=False, gap=0, css=None):
@@ -72,13 +144,20 @@ def refresh_themed_icons(dark):
         )
 
 
+def refresh_icon_scale(scale=None):
+    scale = text_scale() if scale is None else scale
+    for image in list(_THEMED_ICONS):
+        image.set_pixel_size(max(10, round(image._base_size * scale)))
+
+
 def icon(name, size=16, tone="auto"):
     if not name:
         return Gtk.Image()
     image = Gtk.Image.new_from_paintable(themed_texture(name, _DARK_ICONS, tone))
     image._icon_name = name
     image._icon_tone = tone
-    image.set_pixel_size(size)
+    image._base_size = size
+    image.set_pixel_size(max(10, round(size * text_scale())))
     _THEMED_ICONS.add(image)
     image.connect("destroy", lambda w, s=_THEMED_ICONS: s.discard(w))
     return image
