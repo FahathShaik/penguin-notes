@@ -23,6 +23,10 @@ Keep changes focused. Add regression tests for parsing, editing or storage. Chec
 
 ## Releases
 
-Run `desktop-file-validate packaging/*.desktop`, then `./scripts/package.sh 0.1.0` with the intended version. Verify the artifacts with `sha256sum -c SHA256SUMS` from the dist directory. Test both packages with an empty library. Tag the tested commit with the version prefixed by v. Push the tag to create a draft release with notes and contributor credits from merged pull requests. Review the draft, attach both packages and the checksum file, then publish it manually.
+Only repository admins can create, update or delete version tags. To prepare a release, push a new `vMAJOR.MINOR.PATCH` tag on the tested commit from main. Merging a pull request alone does not create a release.
+
+CI runs the tests, builds the versioned Debian package and portable archive, and verifies the checksums. It then creates a draft GitHub release with both packages, SHA256SUMS and generated release notes. An existing release is left unchanged.
+
+Before publishing manually, review the draft, download all three files into one directory, run `sha256sum -c SHA256SUMS` there and test both packages with an empty library.
 
 Use the bug, enhancement and documentation labels on pull requests to group the notes. Use skip-changelog for changes that should stay out of the release notes.
