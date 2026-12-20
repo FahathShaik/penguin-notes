@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/FahathShaik/penguin-notes/discussions
+    about: Ask for help or discuss a proposal before starting work.
+  - name: Report a security issue privately
+    url: https://github.com/FahathShaik/penguin-notes/security/advisories/new
+    about: Please keep vulnerability details out of public issues.

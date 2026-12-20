@@ -99,6 +99,16 @@ Use **Aa → Link to note** or type `[[Title]]`. Ctrl-click to follow a title, f
 - Choose **Open backups** in the library menu to find the current library's archives. They live under `$XDG_CONFIG_HOME/penguin-notes/backups` (normally `~/.config/penguin-notes/backups`). They include Markdown notes, trash, pins and managed images. They exclude symlinks, version history and unrelated files. Archived copies may still contain notes later deleted from the library.
 - To restore, extract the ZIP into a **new empty folder**. Use **Choose another folder** to open it and check the notes before replacing anything. Keep an additional copy on a separate device for protection against disk failure.
 
-## Community and license
+## Contribute
+
+[Join Discussions](https://github.com/FahathShaik/penguin-notes/discussions) to ask questions or suggest ideas. For a first contribution, browse [good first issues](https://github.com/FahathShaik/penguin-notes/contribute) and [open requests for help](https://github.com/FahathShaik/penguin-notes/issues?q=is%3Aopen+label%3A%22help+wanted%22). Documentation, accessibility feedback, and bug reports are welcome too.
+
+## Contributors
+
+Thanks to everyone who helps build Penguin Notes. Click the contributor list to see the people behind the project.
+
+[![Penguin Notes contributors](https://contrib.rocks/image?repo=FahathShaik/penguin-notes)](https://github.com/FahathShaik/penguin-notes/graphs/contributors)
+
+## License and project policies
 
 See the [contribution guide](https://github.com/FahathShaik/penguin-notes/blob/main/CONTRIBUTING.md) and [security policy](https://github.com/FahathShaik/penguin-notes/blob/main/SECURITY.md). The app is available under the [MIT license](LICENSE). Bundled third-party icons retain their [Lucide and Feather notices](icons/LICENSE).
