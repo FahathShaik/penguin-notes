@@ -1322,8 +1322,9 @@ class Window(Workspace, Gtk.ApplicationWindow):
             for n in self.lib.notes
             if not self.deleted(n) and n.path.is_relative_to(folder)
         )
+        notes = "note" if count == 1 else "notes"
         detail = (
-            f"Move {count} note(s) to Recently Deleted and remove “{folder.name}”?"
+            f"Move {count} {notes} to Recently Deleted and remove “{folder.name}”?"
             if count
             else f"Remove empty folder “{folder.name}”?"
         )
@@ -1527,9 +1528,10 @@ class Window(Workspace, Gtk.ApplicationWindow):
         count = sum(1 for n in self.lib.notes if self.deleted(n))
         if not count:
             return
+        notes = "note" if count == 1 else "notes"
         self.confirm(
             "Empty Recently Deleted?",
-            f"Permanently delete {count} note(s)? This cannot be undone.",
+            f"Permanently delete {count} {notes}? This cannot be undone.",
             "Empty trash",
             self.perform_empty_trash,
         )
