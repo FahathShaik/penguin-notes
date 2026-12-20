@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.FahathShaik.PenguinNotes</id>
+  <id>io.github.fahathshaik.penguin-notes</id>
   <name>Penguin Notes</name>
   <summary>Write and organize local Markdown notes</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -20,7 +20,7 @@
       <li>Responsive multi-pane layout, searchable font picker, system text scaling, and light/dark themes</li>
     </ul>
   </description>
-  <launchable type="desktop-id">io.github.FahathShaik.PenguinNotes.desktop</launchable>
+  <launchable type="desktop-id">io.github.fahathshaik.penguin-notes.desktop</launchable>
   <url type="homepage">https://github.com/FahathShaik/penguin-notes</url>
   <url type="bugtracker">https://github.com/FahathShaik/penguin-notes/issues</url>
   <url type="vcs-browser">https://github.com/FahathShaik/penguin-notes</url>
@@ -35,6 +35,11 @@
     <color type="primary" scheme_preference="dark">#232f43</color>
   </branding>
   <releases>
+    <release version="0.2.1" date="2026-12-20">
+      <description>
+        <p>Switch App ID to io.github.fahathshaik.penguin-notes and add Flathub AppStream metadata and Flatpak manifest.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-20">
       <description>
         <p>Nested folder management, automatic link updates, responsive layout, system text scaling, installed font picker, recent libraries switcher, and semantic theme polish.</p>

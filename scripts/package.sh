@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 version=${1:?Pass the release version without v}
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || exit 2
 name=penguin-notes
-id=io.github.FahathShaik.PenguinNotes
+id=io.github.fahathshaik.penguin-notes
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/$name-$version"
