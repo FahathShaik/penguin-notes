@@ -29,6 +29,27 @@ sudo apt install python3 python3-gi gir1.2-gtk-4.0 librsvg2-common
 
 Run `./install-launcher.sh` for an optional desktop shortcut. Run it again if you move the folder.
 
+## Uninstall
+
+To remove the Debian package:
+
+```sh
+sudo apt remove penguin-notes
+```
+
+To remove the per-user desktop launcher installed by `./install-launcher.sh`:
+
+```sh
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+rm -f \
+  "$data/applications/io.penguinnotes.PenguinNotes.desktop" \
+  "$data/icons/hicolor/scalable/apps/io.penguinnotes.PenguinNotes.svg" \
+  "$data/penguin-notes/bin/penguin-notes"
+rmdir -p "$data/penguin-notes/bin" 2>/dev/null || true
+```
+
+Neither method removes your Markdown library folder, your saved settings (`$XDG_CONFIG_HOME/penguin-notes/folder`), or your backups (`$XDG_CONFIG_HOME/penguin-notes/backups`).
+
 ## Writing
 
 Choose a folder on first launch. Use **Library** at the bottom of the sidebar to switch folders. The first line is the title. The app names new files from the first line at first save. Editing a title later keeps the filename stable.
