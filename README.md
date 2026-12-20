@@ -33,6 +33,16 @@ Run `./install-launcher.sh` for an optional desktop shortcut. Run it again if yo
 
 Choose a folder on first launch. Use **Library** at the bottom of the sidebar to switch folders. The first line is the title. The app names new files from the first line at first save. Editing a title later keeps the filename stable.
 
+### Folders, titles and filenames
+
+Example with a note `Work/Plan.md` in a folder named `Work`:
+
+1. **First save.** A new note is not written to disk until its first save. On that save the app names the file from the note's first line, so a note whose first line is `# Plan`, saved in `Work`, becomes `Work/Plan.md`.
+2. **Editing the heading keeps the filename.** Changing the first line later, for example to `# Roadmap`, changes the title shown in the app but leaves the file as `Work/Plan.md`. To change the filename itself, right-click the note in the note list (or open **Note actions**, the **•••** button in the editor toolbar) and choose **Rename file…**.
+3. **Folder actions.** Select a folder in the sidebar, then open the note list menu (**•••**, “Sort and folder actions”) and choose **Rename folder…** or **Delete folder…**. Renaming a folder renames it on disk and keeps the notes inside. Deleting a folder moves the notes inside it to **Recently Deleted** (under `.penguin/trash`, keeping their folder path) and then removes the folder. If the folder contains files the app does not track, such as a spreadsheet or an image you put there yourself, deleting stops with “Folder contains untracked files. Move or remove them first.” Move or remove those files and try again.
+4. **Restoring a note.** Open **Recently Deleted**, select the note, and use **Restore note** from its menu (or the **Restore note** button). The note goes back to the folder it came from, which is recreated if it was deleted.
+5. **Changes made in a file manager.** If you add, rename or move Markdown files outside the app, use **Reload from disk** (Ctrl+R, also in the menus) to see them. If a file you are editing changed on disk, saving writes a separate local copy instead of overwriting it; reload to see both.
+
 Select text and use the toolbar for bold, italic, headings, strikethrough, inline code, lists or tasks. Click a task circle to check it off. Enter continues a list and a second Enter on an empty item ends it. Add tags such as `#ideas` anywhere. Search filters notes in the current folder or tag. Select **All Notes** to search across the library.
 
 | Shortcut | Action |
