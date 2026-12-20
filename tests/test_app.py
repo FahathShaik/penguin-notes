@@ -1,0 +1,450 @@
+import unittest
+from itertools import pairwise
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import penguin as app
+
+
+class WindowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        config = patch.object(app, "CONFIG", self.root / "config")
+        config.start()
+        self.addCleanup(config.stop)
+        self.w = app.Window(None)
+        self.addCleanup(self.w.destroy)
+        self.assertIsNone(self.w.lib)
+        self.w.open_library(self.root)
+        self.e = self.w.editor
+
+    def test_edit_and_reopen(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("My day\nWrite #daily")
+        self.e.b.select_range(self.e.at(7), self.e.at(12))
+        self.e.format("**")
+        w.flush()
+        self.assertEqual(
+            (self.root / "My day.md").read_text(), "My day\n**Write** #daily"
+        )
+        w.today()
+        w.today()
+        self.assertEqual(len(w.lib.notes), 2)
+        w.reload()
+        w.select_scope("#daily")
+        self.assertEqual(w.note.title, "My day")
+        w.trash()
+        self.assertIsNone(w.note)
+        w.select_scope("trash")
+        self.assertFalse(w.editor.get_editable())
+        w.restore()
+        self.assertTrue(w.editor.get_editable())
+        w.search.set_text("absent")
+        w.search_changed(w.search)
+        self.assertIsNone(w.note)
+
+    def test_checklist(self):
+        self.w.new()
+        self.e.b.insert_at_cursor("Title\nOne")
+        self.e.format("- [ ] ")
+        self.assertEqual(self.e.text(), "Title\n- [ ] One")
+        self.e.key(None, app.Gdk.KEY_Return, None, 0)
+        self.assertEqual(self.e.text(), "Title\n- [ ] One\n- [ ] ")
+        self.e.key(None, app.Gdk.KEY_Return, None, 0)
+        self.assertEqual(self.e.text(), "Title\n- [ ] One\n")
+        self.w.toggle_source()
+        self.assertFalse(self.e.task_lines)
+        self.w.flush()
+
+    def test_toggle_preserves_caret_and_selection(self):
+        from unittest.mock import Mock
+
+        self.w.new()
+        self.e.b.insert_at_cursor("Hello\n- [x] first\n- [ ] second")
+        self.assertEqual(self.w.note.preview, "first second")
+        self.w.present()
+        while app.GLib.MainContext.default().iteration(False):
+            pass
+        e = self.e
+        rect = e.get_iter_location(e.b.get_iter_at_line(1)[1])
+        point = e.buffer_to_window_coords(
+            app.Gtk.TextWindowType.WIDGET, rect.x + 9, rect.y + rect.height // 2
+        )
+        initial = e.cursor()
+        e.click(Mock(), 1, *point)
+        self.assertIn("- [ ] first", e.text())
+        self.assertEqual(e.cursor(), initial)
+        e.b.select_range(e.at(initial - 6), e.at(initial))
+        e.click(Mock(), 1, *point)
+        self.assertIn("- [x] first", e.text())
+        self.assertEqual(e.cursor(), initial - 6)
+        self.assertEqual(
+            [it.get_offset() for it in e.b.get_selection_bounds()],
+            [initial - 6, initial],
+        )
+        self.w.toggle_source()
+        self.assertIsNone(e.task_at(*point))
+        self.w.flush()
+
+    def test_incremental_render_matches_full_render(self):
+        self.w.new()
+        e = self.e
+        e.b.set_text("Title\n- [ ] first\n- [x] second\n#tag **bold**")
+
+        def state():
+            tags = [
+                sorted(tag.props.name for tag in e.at(i).get_tags())
+                for i in range(e.b.get_char_count())
+            ]
+            return (tags, e.task_lines.copy(), e.words)
+
+        def compare():
+            incremental = state()
+            e.render()
+            self.assertEqual(incremental, state())
+
+        e.b.insert(e.at(2), "🐧 new ")
+        compare()
+        e.b.insert(e.at(e.text().index("first")), "**a** ")
+        compare()
+        e.b.insert(e.at(0), "```")
+        compare()
+        self.assertFalse(e.task_lines)
+        e.b.delete(e.at(0), e.at(3))
+        compare()
+        e.b.insert(e.at(0), "Above\n")
+        compare()
+        e.b.undo()
+        compare()
+        self.w.flush()
+
+    def test_rows_survive_select_search_and_save(self):
+        w = self.w
+        for title in ("Alpha", "Bravo", "Charlie"):
+            w.new()
+            w.editor.b.insert_at_cursor(title)
+            w.flush()
+        a, b, c = w.lib.notes
+        row = w.row_cache[id(b)][1]
+        w.select(b)
+        self.assertTrue(row.has_css_class("selected"))
+        w.select(a)
+        self.assertFalse(row.has_css_class("selected"))
+        w.editor.b.insert_at_cursor("Updated ")
+        w.flush()
+        self.assertIs(w.row_cache[id(b)][1], row)
+        self.assertEqual(
+            w.row_cache[id(a)][1].get_child().get_first_child().get_text(), a.title
+        )
+        w.search.set_text("charlie")
+        w.search_changed(w.search)
+        self.assertIs(w.note, c)
+        self.assertIsNone(row.get_parent())
+        w.select_scope(None)
+        self.assertIs(row.get_parent(), w.rows)
+        w.pin()
+        self.assertIs(w.rows.get_first_child(), w.group_cache["Pinned"])
+        self.assertEqual(w.group_cache["Pinned"].get_child().get_first_child().get_text(), "Pinned")
+
+    def test_open_with_pointer_over_formatted_checklist(self):
+        text = "Hello\n- [x] " + "a" * 23 + "\n- [ ] \n## Heading\n- [ ] **Bold**"
+        (self.root / "Checklist.md").write_text(text)
+        self.w.reload()
+        self.w.present()
+        while app.GLib.MainContext.default().iteration(False):
+            pass
+        e = self.w.editor
+        for line in (1, 2, 3, 4):
+            it = e.b.get_iter_at_line(line)[1]
+            rect = e.get_iter_location(it)
+            y = rect.y + rect.height // 2
+            for x in range(0, e.get_width(), 4):
+                point = e.buffer_to_window_coords(app.Gtk.TextWindowType.WIDGET, x, y)
+                e.hover(None, *point)
+                # GTK also resolves text positions for ordinary clicks.
+                e.get_iter_at_location(x, y)
+        self.assertEqual(e.text(), text)
+
+    def test_folder_clicks_keep_dividers_and_sidebar_stable(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("A title\nA long preview " + "word " * 100)
+        w.trash()
+        w.new()
+        self.e.b.insert_at_cursor("Short\n#tag")
+        w.flush()
+        w.present()
+        middle = w.side.get_next_sibling()
+
+        def measure():
+            # Allow GTK to finish the queued size allocation before measuring.
+            loop = app.GLib.MainLoop()
+            app.GLib.timeout_add(60, loop.quit)
+            loop.run()
+            return w.side.get_width(), middle.get_width(), self.e.get_width()
+
+        initial = measure()
+        self.assertTrue(all(initial))
+        buttons = w.nav_buttons.copy()
+        active = w.note
+        row = w.row_cache[id(active)][1]
+        self.e.b.place_cursor(self.e.at(3))
+        for scope in (self.root, "#tag", None, "trash", self.root, None):
+            buttons[scope].emit("clicked")
+            self.assertEqual(measure(), initial)
+            self.assertEqual(w.scope, scope)
+            self.assertIs(w.nav_buttons[scope], buttons[scope])
+            self.assertTrue(buttons[scope].has_css_class("chosen"))
+            if scope != "trash":
+                self.assertIs(w.row_cache[id(active)][1], row)
+            if scope == "#tag":
+                self.assertEqual(self.e.cursor(), 3)
+
+    def test_task_alignment(self):
+        self.w.new()
+        e = self.e
+        e.b.insert_at_cursor(
+            "Sample\n\n- [ ] Hey buddy\n- [x] sss\n- [ ] \n- [ ] " + "word " * 50
+        )
+        self.w.present()
+        loop = app.GLib.MainLoop()
+        app.GLib.timeout_add(80, loop.quit)
+        loop.run()
+        positions = []
+        for line in range(2, 6):
+            marker = e.b.get_iter_at_line(line)[1]
+            circle = e.box_bounds(marker)
+            text = e.get_iter_location(e.at(marker.get_offset() + 6))
+            self.assertAlmostEqual(
+                circle.get_y() + circle.get_height() / 2,
+                text.y + text.height / 2,
+                delta=1,
+            )
+            self.assertEqual(circle.get_x(), e.get_left_margin())
+            positions.append((text.x, text.y))
+        self.assertEqual(len({x for x, y in positions}), 1)
+        self.assertEqual(len({b[1] - a[1] for a, b in pairwise(positions)}), 1)
+        self.assertTrue(e.forward_display_line(marker))
+        self.assertAlmostEqual(e.get_iter_location(marker).x, positions[-1][0], delta=2)
+        self.w.flush()
+
+    def test_local_copy_filename_and_config_whitespace(self):
+        note_path = self.root / "Notes (local copy).md"
+        note_path.write_text("Notes (local copy)\nBody")
+        self.w.reload()
+        self.e.b.insert_at_cursor(" update")
+        self.assertTrue(self.w.flush())
+        self.assertFalse(self.w.warning.get_visible())
+
+        cfg = self.root / "saved_config"
+        cfg.write_text(f"  {self.root}\n")
+        with patch.object(app, "CONFIG", cfg):
+            w2 = app.Window(None)
+            self.addCleanup(w2.destroy)
+            self.assertIsNotNone(w2.lib)
+            self.assertEqual(w2.lib.root, self.root.resolve())
+
+    def test_trash_permanent_delete_and_empty_in_window(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("First")
+        w.new()
+        self.e.b.insert_at_cursor("Second")
+        w.flush()
+        first, second = w.lib.notes
+        w.select(first)
+        w.trash()
+        w.select(second)
+        w.trash()
+        w.select_scope("trash")
+        self.assertTrue(w.delete.get_sensitive())
+        self.assertIn("Delete permanently", [label for label, _ in w.note_items()][1])
+        w.perform_delete_permanently(w.note)
+        self.assertEqual(len(w.lib.notes), 1)
+        w.perform_empty_trash()
+        self.assertEqual(w.lib.notes, [])
+        self.assertIsNone(w.note)
+
+    def test_search_without_notes_closes_find_and_preserves_library(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Journal")
+        w.open_find()
+        w.find_entry.set_text("Journal")
+        w.search.set_text("absent")
+        w.search_changed(w.search)
+        self.assertFalse(w.find_bar.get_visible())
+        self.assertFalse(self.e.find_matches)
+        w.empty_action.emit("clicked")
+        self.assertEqual(w.note.title, "Journal")
+        self.assertEqual(len(w.lib.notes), 1)
+
+    def test_empty_trash_action_returns_to_notes_without_creating_one(self):
+        w = self.w
+        w.select_scope("trash")
+        w.empty_action.emit("clicked")
+        self.assertIsNone(w.scope)
+        self.assertFalse(w.lib.notes)
+
+    def test_daily_editor_features_and_find_replace(self):
+        w = self.w
+        w.new()
+        e = self.e
+        e.b.set_text(
+            "### Sub\n> Quote\n---\n- [ ] Task [link](https://example.com) https://penguin.test\nPlain"
+        )
+        e.render()
+        self.assertEqual(e.task_lines, {3: (0, False)})
+
+        # Ctrl+Enter toggles task line, Tab indents, Shift+Tab outdents
+        e.b.place_cursor(e.b.get_iter_at_line(3)[1])
+        e.key(None, app.Gdk.KEY_Return, None, app.Gdk.ModifierType.CONTROL_MASK)
+        self.assertIn("- [x] Task", e.text())
+        e.key(None, app.Gdk.KEY_Tab, None, 0)
+        self.assertIn("\n  - [x] Task", e.text())
+        e.key(None, app.Gdk.KEY_ISO_Left_Tab, None, app.Gdk.ModifierType.SHIFT_MASK)
+        self.assertIn("\n- [x] Task", e.text())
+
+        # Ctrl+Enter on plain line converts to checklist
+        e.b.place_cursor(e.b.get_iter_at_line(4)[1])
+        e.key(None, app.Gdk.KEY_Return, None, app.Gdk.ModifierType.CONTROL_MASK)
+        self.assertTrue(e.text().endswith("\n- [ ] Plain"))
+
+        # Blockquote continuation and exit
+        end_quote = e.b.get_iter_at_line(1)[1]
+        end_quote.forward_to_line_end()
+        e.b.place_cursor(end_quote)
+        e.key(None, app.Gdk.KEY_Return, None, 0)
+        self.assertIn("> Quote\n> ", e.text())
+        e.key(None, app.Gdk.KEY_Return, None, 0)
+        self.assertNotIn("> Quote\n> ", e.text())
+
+        # In-note Find & Replace
+        w.open_find()
+        w.find_entry.set_text("task")
+        self.assertEqual(len(e.find_matches), 1)
+        w.replace_entry.set_text("Item")
+        w.replace_one()
+        self.assertIn("- [x] Item", e.text())
+        w.find_entry.set_text("Item")
+        w.replace_entry.set_text("Todo")
+        w.replace_all_matches()
+        self.assertIn("- [x] Todo", e.text())
+        w.close_find()
+        self.assertFalse(e.find_matches)
+
+    def test_theme_and_state_persistence_and_note_actions(self):
+        w = self.w
+        folder = w.lib.folder("NotesDir")
+        w.select_scope(folder)
+        w.new()
+        self.e.b.insert_at_cursor("Original")
+        w.flush()
+        orig = w.note
+        w.duplicate_note()
+        self.assertEqual(len(w.lib.notes), 2)
+        self.assertIsNot(w.note, orig)
+        w._finish_rename_note(w.note, "Renamed Copy")
+        self.assertEqual(w.note.path.name, "Renamed Copy.md")
+
+        w.apply_theme("dark")
+        self.assertTrue(w.has_css_class("dark"))
+        w.toggle_side()
+        w.sort()
+        w.save_state()
+
+        w2 = app.Window(None)
+        self.addCleanup(w2.destroy)
+        self.assertEqual(w2.theme, "dark")
+        self.assertTrue(w2.has_css_class("dark"))
+        self.assertFalse(w2.side.get_visible())
+        self.assertTrue(w2.sort_title)
+        self.assertEqual(w2.note.path.name, "Renamed Copy.md")
+
+        w2.perform_delete_folder(folder)
+        self.assertFalse(folder.exists())
+        self.assertEqual(len([n for n in w2.lib.notes if not w2.deleted(n)]), 0)
+
+    def test_cursor_is_restored_per_note(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("First\nAn unfinished thought")
+        first = w.note
+        self.e.b.place_cursor(self.e.at(9))
+        w.new()
+        self.e.b.insert_at_cursor("Second")
+        w.select(first)
+        self.assertEqual(self.e.cursor(), 9)
+
+    def test_link_resolves_exact_relative_path(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("First")
+        first = w.note
+        w.new()
+        self.e.b.insert_at_cursor("Second")
+        w.open_link("[[First.md]]")
+        self.assertIs(w.note, first)
+
+    def test_focus_mode_preserves_hidden_sidebar(self):
+        w = self.w
+        w.toggle_side()
+        w.focus_mode()
+        self.assertFalse(w.middle.get_visible())
+        w.focus_mode()
+        self.assertTrue(w.middle.get_visible())
+        self.assertFalse(w.side.get_visible())
+
+    def test_search_highlight_preserves_literal_markup(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Topic\nSome\n<em>Needle</em>")
+        w.flush()
+        w.search.set_text("needle")
+        w.search_changed(w.search)
+        preview = w.row_cache[id(w.note)][1]._labels[2]
+        self.assertEqual(preview.get_text(), "<em>Needle</em>")
+
+    def test_live_table_preserves_markdown_across_source_toggle(self):
+        self.w.new()
+        text = "Plan\n| Task | Owner |\n| --- | --- |\n| Ship | Sam |\nNext"
+        self.e.b.set_text(text)
+        self.assertEqual(self.e.table_rows[3][2], ["Ship", "Sam"])
+        self.w.toggle_source()
+        self.assertFalse(self.e.table_rows)
+        self.w.toggle_source()
+        self.assertEqual(self.e.table_rows[1][2], ["Task", "Owner"])
+        self.assertEqual(self.e.text(), text)
+
+    def test_table_reparses_when_separator_changes_without_newlines(self):
+        self.w.new()
+        text = "Plan\n| A |\n| -- |\n| B |"
+        self.e.b.set_text(text)
+        self.assertFalse(self.e.table_rows)
+        self.e.b.insert(self.e.at(text.index("--")), "-")
+        self.assertEqual(self.e.table_rows[3][2], ["B"])
+        self.e.b.undo()
+        self.assertFalse(self.e.table_rows)
+
+    def test_collapsing_group_preserves_edits_and_search_reveals_matches(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Journal")
+        note = w.note
+        row = w.row_cache[id(note)][1]
+        w.group_cache["Today"].emit("clicked")
+        self.assertFalse(row.get_visible())
+        self.assertIs(w.note, note)
+        self.assertTrue(w.flush())
+        self.assertEqual(note.path.read_text(), "Journal")
+        w.search.set_text("journal")
+        w.search_changed(w.search)
+        self.assertTrue(row.get_visible())
+        w.select_scope(None)
+        self.assertFalse(row.get_visible())
+        w.group_cache["Today"].emit("clicked")
+        self.assertTrue(row.get_visible())

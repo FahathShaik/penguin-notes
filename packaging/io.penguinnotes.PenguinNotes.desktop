@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Penguin Notes
+Comment=Write and organize local Markdown notes
+Exec=penguin-notes %f
+Icon=io.penguinnotes.PenguinNotes
+Terminal=false
+Type=Application
+Categories=Utility;TextEditor;
+Keywords=Notes;Markdown;Journal;
+StartupNotify=true
