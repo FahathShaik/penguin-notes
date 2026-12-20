@@ -571,18 +571,25 @@ class Workspace:
         dialog.set_focus(actions.get_last_child())
         dialog.present()
 
-    def row_controls(self, row, note):
+    def drag_source(self, row, value):
         source = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
 
         def prepare(*_):
-            if self.deleted(note):
+            if isinstance(value, Path):
+                key = self.folder_name(value)
+            elif self.deleted(value):
                 return None
-            self.dragged = note
-            return Gdk.ContentProvider.new_for_value(self.lib.key(note))
+            else:
+                key = self.lib.key(value)
+            self.dragged = value
+            return Gdk.ContentProvider.new_for_value(key)
 
         source.connect("prepare", prepare)
         source.connect("drag-end", lambda *_: setattr(self, "dragged", None))
         row.add_controller(source)
+
+    def row_controls(self, row, note):
+        self.drag_source(row, note)
         click = Gtk.GestureClick(button=3)
 
         def context(gesture, count, x, y):
@@ -595,23 +602,55 @@ class Workspace:
                     self.insert_table, self.insert_link, self.image, self.open_find,
                     self.editor.b.undo, self.editor.b.redo)]
                 items.insert(3, ("Move to Recently Deleted", self.trash))
-            pop = action_popover(items)
-            pop.set_parent(row)
-            rect = Gdk.Rectangle()
-            rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-            pop.set_pointing_to(rect)
-
-            pop.connect("closed", lambda *_: pop.unparent())
-            pop.popup()
+            self.show_context(row, items, x, y)
 
         click.connect("pressed", context)
         row.add_controller(click)
+
+    def show_context(self, row, items, x, y):
+        pop = action_popover(items)
+        pop.set_parent(row)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+        pop.connect("closed", lambda *_: pop.unparent())
+        pop.popup()
+
+    def folder_context(self, item, folder):
+        self.drag_source(item, folder)
+
+        def show(_gesture, _count, x, y):
+            self.show_context(item, self.folder_actions(folder), x, y)
+
+        def key_pressed(_controller, key, _code, state):
+            if key == Gdk.KEY_Menu or (
+                key == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK
+            ):
+                show(None, 0, item.get_width() / 2, item.get_height() / 2)
+                return True
+            return False
+
+        click = Gtk.GestureClick(button=3)
+        click.connect("pressed", show)
+        item.add_controller(click)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", key_pressed)
+        item.add_controller(keys)
 
     def folder_drop(self, item, folder):
         target = Gtk.DropTarget.new(str, Gdk.DragAction.MOVE)
 
         def drop(_, key, x, y):
             note = self.dragged
+            if isinstance(note, Path):
+                if key != self.folder_name(note) or not self.flush():
+                    return False
+                try:
+                    self.relocate_folder(note, folder)
+                except (OSError, ValueError) as error:
+                    self.error(error)
+                    return False
+                return True
             if not note or key != self.lib.key(note) or self.deleted(note):
                 return False
             self.select(note)
