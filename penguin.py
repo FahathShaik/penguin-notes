@@ -48,7 +48,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
         )
         if self.state.get("maximized"):
             self.maximize()
-        self.set_icon_name("io.penguinnotes.PenguinNotes")
+        self.set_icon_name("io.github.FahathShaik.PenguinNotes")
         self.set_titlebar(Gtk.Box(visible=False))
         self.lib = self.note = self.timer = self.editor = None
         self.theme = self.state.get("theme", "system")
@@ -1821,7 +1821,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
 class Penguin(Gtk.Application):
     def __init__(self):
         super().__init__(
-            application_id="io.penguinnotes.PenguinNotes",
+            application_id="io.github.FahathShaik.PenguinNotes",
             flags=Gio.ApplicationFlags.HANDLES_OPEN | Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
         )
 

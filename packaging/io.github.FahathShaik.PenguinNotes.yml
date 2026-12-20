@@ -1,0 +1,30 @@
+id: io.github.FahathShaik.PenguinNotes
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: penguin-notes
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Notes live in user-chosen folders on disk and reopen across restarts.
+  - --filesystem=home
+modules:
+  - name: penguin-notes
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/penguin-notes/icons /app/bin
+      - install -m755 penguin.py /app/share/penguin-notes/
+      - install -m644 daily.py editor.py library.py widgets.py workspace.py style.css /app/share/penguin-notes/
+      - install -m644 icons/*.svg icons/LICENSE /app/share/penguin-notes/icons/
+      - ln -s /app/share/penguin-notes/penguin.py /app/bin/penguin-notes
+      - install -Dm644 icons/penguin.svg /app/share/icons/hicolor/scalable/apps/io.github.FahathShaik.PenguinNotes.svg
+      - install -Dm644 packaging/io.github.FahathShaik.PenguinNotes.desktop /app/share/applications/io.github.FahathShaik.PenguinNotes.desktop
+      - install -Dm644 packaging/io.github.FahathShaik.PenguinNotes.metainfo.xml /app/share/metainfo/io.github.FahathShaik.PenguinNotes.metainfo.xml
+    sources:
+      # Before opening the Flathub PR, set tag and commit to the next release (e.g. v0.2.1)
+      # or replace with type: archive + url + sha256 from that GitHub release.
+      - type: git
+        url: https://github.com/FahathShaik/penguin-notes.git
+        branch: main
