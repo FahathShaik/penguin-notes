@@ -1,6 +1,7 @@
 ---
 name: Bug report
 about: Report unexpected behavior
+labels: bug
 ---
 ## What happened and what did you expect?
 
