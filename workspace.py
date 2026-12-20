@@ -595,17 +595,38 @@ class Workspace:
                     self.insert_table, self.insert_link, self.image, self.open_find,
                     self.editor.b.undo, self.editor.b.redo)]
                 items.insert(3, ("Move to Recently Deleted", self.trash))
-            pop = action_popover(items)
-            pop.set_parent(row)
-            rect = Gdk.Rectangle()
-            rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-            pop.set_pointing_to(rect)
-
-            pop.connect("closed", lambda *_: pop.unparent())
-            pop.popup()
+            self.show_context(row, items, x, y)
 
         click.connect("pressed", context)
         row.add_controller(click)
+
+    def show_context(self, row, items, x, y):
+        pop = action_popover(items)
+        pop.set_parent(row)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+        pop.connect("closed", lambda *_: pop.unparent())
+        pop.popup()
+
+    def folder_context(self, item, folder):
+        def show(_gesture, _count, x, y):
+            self.show_context(item, self.folder_actions(folder), x, y)
+
+        def key_pressed(_controller, key, _code, state):
+            if key == Gdk.KEY_Menu or (
+                key == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK
+            ):
+                show(None, 0, item.get_width() / 2, item.get_height() / 2)
+                return True
+            return False
+
+        click = Gtk.GestureClick(button=3)
+        click.connect("pressed", show)
+        item.add_controller(click)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", key_pressed)
+        item.add_controller(keys)
 
     def folder_drop(self, item, folder):
         target = Gtk.DropTarget.new(str, Gdk.DragAction.MOVE)

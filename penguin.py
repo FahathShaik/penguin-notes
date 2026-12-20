@@ -602,12 +602,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             ("Reload from disk", self.reload),
         ]
         if isinstance(self.scope, Path) and self.scope != self.lib.root:
-            items.extend(
-                [
-                    ("Rename folder…", self.rename_folder),
-                    ("Delete folder…", self.delete_folder),
-                ]
-            )
+            items.extend(self.folder_actions(self.scope))
         if self.scope == "trash" and any(self.deleted(n) for n in self.lib.notes):
             items.append(("Empty Recently Deleted…", self.empty_trash))
         return items
@@ -711,6 +706,8 @@ class Window(Workspace, Gtk.ApplicationWindow):
             item.add_css_class("chosen")
         if isinstance(scope, Path):
             self.folder_drop(item, scope)
+            if scope != self.lib.root:
+                self.folder_context(item, scope)
         self.nav_buttons[scope] = item
         (self.trash_nav if scope == "trash" else self.nav).append(item)
 
@@ -1238,10 +1235,13 @@ class Window(Workspace, Gtk.ApplicationWindow):
         dialog.add_controller(keys)
         return dialog, body, actions
 
-    def prompt_name(self, title, placeholder, submit_label, on_submit, initial=""):
-        dialog, body, actions = self.note_dialog(title)
+    def prompt_name(self, title, placeholder, submit_label, on_submit, initial="",
+                    detail=None, suggestion=None):
+        dialog, body, actions = self.note_dialog(title, detail)
         name = Gtk.Entry(placeholder_text=placeholder, width_chars=30, text=initial)
         body.append(name)
+        if suggestion:
+            body.append(button(None, suggestion, lambda: name.set_text(suggestion), "Use note title"))
         problem = label("", "validation")
         problem.set_wrap(True)
         problem.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -1301,9 +1301,14 @@ class Window(Workspace, Gtk.ApplicationWindow):
             lambda name: self.select_scope(self.lib.folder(name)),
         )
 
-    def rename_folder(self):
-        folder = self.scope
-        if not isinstance(folder, Path) or folder == self.lib.root:
+    def folder_actions(self, folder):
+        return [
+            ("Rename folder…", lambda: self.rename_folder(folder)),
+            ("Delete folder…", lambda: self.delete_folder(folder)),
+        ]
+
+    def rename_folder(self, folder):
+        if folder == self.lib.root or not self.flush():
             return
         self.prompt_name(
             "Rename folder",
@@ -1311,11 +1316,11 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "Rename folder",
             lambda name: self.select_scope(self.lib.rename_folder(folder, name), self.note),
             initial=folder.name,
+            detail=self.folder_name(folder),
         )
 
-    def delete_folder(self):
-        folder = self.scope
-        if not isinstance(folder, Path) or folder == self.lib.root:
+    def delete_folder(self, folder):
+        if folder == self.lib.root:
             return
         count = sum(
             1
@@ -1324,9 +1329,9 @@ class Window(Workspace, Gtk.ApplicationWindow):
         )
         notes = "note" if count == 1 else "notes"
         detail = (
-            f"Move {count} {notes} to Recently Deleted and remove “{folder.name}”?"
+            f"Move {count} {notes} to Recently Deleted and remove “{self.folder_name(folder)}”?"
             if count
-            else f"Remove empty folder “{folder.name}”?"
+            else f"Remove empty folder “{self.folder_name(folder)}”?"
         )
         self.confirm(
             "Delete folder?",
@@ -1355,6 +1360,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "Rename",
             lambda name: self._finish_rename_note(note, name),
             initial=note.path.stem,
+            suggestion=note.suggested_filename(),
         )
 
     def _finish_rename_note(self, note, name):

@@ -76,6 +76,12 @@ class Note:
             )
         return self._title
 
+    def suggested_filename(self):
+        stem = FILENAME_SAFE_RE.sub("-", self.title).strip(" .")[:55].rstrip(" .")
+        while stem.lower().endswith(".md"):
+            stem = stem[:-3].rstrip(" .")
+        return (stem or "New Note") + ".md"
+
     @property
     def preview(self):
         self._sync_meta()
@@ -198,10 +204,7 @@ class Library:
             return False
         conflict = False
         if note.original is None and note.path.stem.startswith("New Note"):
-            name = (
-                FILENAME_SAFE_RE.sub("-", note.title).strip(" .")[:55] or "New Note"
-            )
-            note.path = self.unique(note.path.with_name(name + ".md"))
+            note.path = self.unique(note.path.with_name(note.suggested_filename()))
         elif (
             note.path.is_symlink()
             or (note.original is None and note.path.exists())
@@ -308,6 +311,13 @@ class Library:
             note.path.rename(target)
         note.text = updated
         self.relocate(note, target)
+        if not self.is_deleted(note) and folder not in self.folders:
+            parent = self.root
+            for part in folder.relative_to(self.root).parts:
+                parent /= part
+                if parent not in self.folders:
+                    self.folders.append(parent)
+            self.folders.sort()
         if pinned and not target.is_relative_to(self.trash):
             self.pin(note, True)
 

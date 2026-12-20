@@ -53,6 +53,50 @@ class LibraryTests(unittest.TestCase):
         self.lib.move(a, dest)
         self.assertEqual(a.path.read_text(), "Title")
 
+    def test_restore_registers_nested_folders_once_without_reload(self):
+        folder = self.root / "Work" / "Trips"
+        folder.mkdir(parents=True)
+        self.lib.scan()
+        notes = [self.create(title) for title in ("Plan", "Budget")]
+        for note in notes:
+            self.lib.move(note, folder)
+        self.lib.delete_folder(folder.parent)
+        for note in notes:
+            self.lib.move(note, folder)
+            self.assertCountEqual(self.lib.folders, [self.root, folder.parent, folder])
+
+    def test_title_suggestion_is_opt_in_and_preserves_pin_and_history(self):
+        note = self.create("# Draft")
+        self.lib.pin(note, True)
+        note.text = "# Travel / Japan.md"
+        self.lib.save(note)
+        self.assertEqual(note.path.name, "Draft.md")
+        self.assertEqual(note.suggested_filename(), "Travel - Japan.md")
+        self.lib.rename_note(note, note.suggested_filename())
+        self.assertEqual(note.path, self.root / "Travel - Japan.md")
+        self.assertEqual(note.path.read_text(), note.text)
+        self.assertIn(self.lib.key(note), self.lib.pinned)
+        self.assertEqual(self.lib.versions(note)[0].read_text(), "# Draft")
+
+    def test_suggested_name_cannot_replace_another_note(self):
+        other = self.create("# Plan")
+        note = self.create("# Draft")
+        note.text = "# Plan"
+        self.lib.save(note)
+        with self.assertRaises(ValueError):
+            self.lib.rename_note(note, note.suggested_filename())
+        self.assertEqual(other.path.read_text(), "# Plan")
+        self.assertTrue(note.path.exists())
+
+    def test_first_save_uses_one_markdown_extension(self):
+        note = self.create("# Travel.MD.md")
+        self.assertEqual(note.path.name, "Travel.md")
+
+    def test_empty_heading_suggests_current_filename(self):
+        note = self.create("# Draft")
+        note.text = "#  "
+        self.assertEqual(note.suggested_filename(), "Draft.md")
+
     def test_skip_bad_files(self):
         (self.root / "bad.md").write_bytes(b"\xff")
         (self.root / "link.md").symlink_to(self.root / "bad.md")
