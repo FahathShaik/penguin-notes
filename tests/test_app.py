@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import penguin as app
 from editor import adaptive_margins, css_font_family, font_choices, resolve_font_family
-from widgets import text_scale
+from widgets import action_popover, text_scale
 
 
 class WindowTests(unittest.TestCase):
@@ -608,3 +608,37 @@ class WindowTests(unittest.TestCase):
         # Larger text widens the comfortable reading measure instead of wrapping early.
         self.assertLess(adaptive_margins(1200, 24.0), adaptive_margins(1200, 16.0))
         self.assertEqual(adaptive_margins(1000, 24.0, source=True), 36)
+
+    def test_semantic_destructive_styles_and_scaled_pane_widths(self):
+        pop = action_popover([
+            ("Restore note", lambda: None),
+            ("Delete permanently…", lambda: None),
+            ("Move to Recently Deleted", lambda: None),
+        ])
+        buttons = []
+        child = pop.get_child().get_child().get_child().get_first_child()
+        while child:
+            buttons.append(child)
+            child = child.get_next_sibling()
+        self.assertFalse(buttons[0].has_css_class("destructive-action"))
+        self.assertTrue(buttons[1].has_css_class("destructive-action"))
+        self.assertTrue(buttons[2].has_css_class("destructive-action"))
+
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Disposable")
+        w.flush()
+        self.assertFalse(w.delete.has_css_class("permanent"))
+        self.assertFalse(w.state_pill.has_css_class("danger"))
+        w.trash()
+        w.select_scope("trash")
+        self.assertTrue(w.delete.has_css_class("permanent"))
+        self.assertTrue(w.state_pill.has_css_class("danger"))
+
+        settings = app.Gtk.Settings.get_default()
+        original_dpi = settings.get_property("gtk-xft-dpi")
+        self.addCleanup(settings.set_property, "gtk-xft-dpi", original_dpi)
+        settings.set_property("gtk-xft-dpi", int(96 * 1.25 * 1024))
+        side_w, list_w = w._pane_widths()
+        self.assertGreater(side_w, 220)
+        self.assertGreater(list_w, 278)

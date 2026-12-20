@@ -122,6 +122,11 @@ def themed_texture(name, dark, tone="auto"):
             svg = svg.replace(b'stroke="#363638"', b'stroke="' + color + b'"').replace(
                 b'stroke="#d79605"', b'stroke="' + color + b'"'
             )
+        elif tone == "danger":
+            color = b"#f87171" if dark else b"#dc2626"
+            svg = svg.replace(b'stroke="#363638"', b'stroke="' + color + b'"').replace(
+                b'stroke="#d79605"', b'stroke="' + color + b'"'
+            )
         elif dark:
             svg = svg.replace(b'stroke="#363638"', b'stroke="#cbd5e1"').replace(
                 b'stroke="#d79605"', b'stroke="#60a5fa"'
@@ -148,6 +153,13 @@ def refresh_icon_scale(scale=None):
     scale = text_scale() if scale is None else scale
     for image in list(_THEMED_ICONS):
         image.set_pixel_size(max(10, round(image._base_size * scale)))
+
+
+def set_icon_tone(image, tone):
+    if getattr(image, "_icon_tone", None) == tone:
+        return
+    image._icon_tone = tone
+    image.set_from_paintable(themed_texture(image._icon_name, _DARK_ICONS, tone))
 
 
 def icon(name, size=16, tone="auto"):
@@ -206,6 +218,18 @@ def menu(name, tip, items, text=None, size=16):
     return w
 
 
+DESTRUCTIVE_LABELS = (
+    "Move to Recently Deleted",
+    "Delete permanently",
+    "Delete folder",
+    "Empty Recently Deleted",
+)
+
+
+def is_destructive_action(title):
+    return any(title.startswith(prefix) for prefix in DESTRUCTIVE_LABELS)
+
+
 def action_popover(items):
     pop = Gtk.Popover(has_arrow=False)
     pop.add_css_class("menu-pop")
@@ -218,6 +242,8 @@ def action_popover(items):
     for title, callback, *secondary in items:
         item = button(None, title, lambda f=callback: run(f), title)
         item.add_css_class("action")
+        if is_destructive_action(title):
+            item.add_css_class("destructive-action")
         item.get_child().set_xalign(0)
         item.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         item.get_child().set_max_width_chars(36)

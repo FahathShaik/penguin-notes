@@ -21,6 +21,7 @@ from widgets import (
     refresh_themed_icons,
     scroll,
     separator,
+    set_icon_tone,
     text_scale,
 )
 from workspace import Workspace
@@ -175,6 +176,8 @@ class Window(Workspace, Gtk.ApplicationWindow):
     def _on_dpi_changed(self, *_):
         refresh_icon_scale()
         self.apply_font_size(self.font_size, save=False)
+        if hasattr(self, "root"):
+            self.root.queue_resize()
 
     def apply_font_size(self, size, *, save=True):
         self.font_size = max(13, min(28, int(size)))
@@ -340,21 +343,22 @@ class Window(Workspace, Gtk.ApplicationWindow):
         parent.append(handle)
         return row
 
+    def _pane_widths(self):
+        scale = max(1.0, text_scale())
+        min_side = min(380, round(220 * scale))
+        min_list = min(480, round(278 * scale))
+        side_w = max(min_side, min(440, self.state.get("sidebar_width", min_side)))
+        list_w = max(min_list, min(560, self.state.get("list_width", min_list)))
+        return side_w, list_w
+
     def build(self):
         root = box()
         self.root = root
-        root.set_layout_manager(
-            ResponsiveLayout(
-                lambda: (
-                    max(200, min(400, self.state.get("sidebar_width", 220))),
-                    max(240, min(520, self.state.get("list_width", 278))),
-                )
-            )
-        )
+        root.set_layout_manager(ResponsiveLayout(self._pane_widths))
         self.set_child(root)
         self.side = box(True, css="sidebar")
         self.side.set_hexpand(False)
-        self.resize_pane(self.side, "sidebar_width", 220, 400)
+        self.resize_pane(self.side, "sidebar_width", 220, 440)
         root.append(self.side)
         header = self.bar(self.side)
         header.add_css_class("pane-header")
@@ -394,7 +398,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
         middle = box(True, css="middle")
         middle.set_hexpand(False)
         self.middle = middle
-        self.resize_pane(middle, "list_width", 278, 520)
+        self.resize_pane(middle, "list_width", 278, 560)
         root.append(middle)
         top = self.bar(middle)
         top.add_css_class("pane-header")
@@ -920,7 +924,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "trash",
             len(self.lib.notes) - len(active),
             "trash-2",
-            tone="muted",
+            tone="danger" if self.scope == "trash" else "muted",
         )
         if self.lib.folders:
             folders = box(css="folder-heading")
@@ -1200,7 +1204,11 @@ class Window(Workspace, Gtk.ApplicationWindow):
         else:
             if previous in self.nav_buttons:
                 self.nav_buttons[previous].remove_css_class("chosen")
+                if previous == "trash":
+                    set_icon_tone(self.nav_buttons[previous].get_child().get_first_child(), "muted")
             self.nav_buttons[scope].add_css_class("chosen")
+            if scope == "trash":
+                set_icon_tone(self.nav_buttons[scope].get_child().get_first_child(), "danger")
         self.pick(preferred)
 
     def queue_search(self, entry):
@@ -1244,16 +1252,23 @@ class Window(Workspace, Gtk.ApplicationWindow):
                         row.add_css_class("selected")
                     else:
                         row.remove_css_class("selected")
-        editable = bool(note and not self.deleted(note))
+        deleted_note = bool(note and self.deleted(note))
+        editable = bool(note and not deleted_note)
         self.control_separator.set_visible(bool(note))
         self.actions.set_visible(bool(note))
         self.tools.set_visible(editable)
-        self.restore_btn.set_visible(bool(note and self.deleted(note)))
+        self.restore_btn.set_visible(deleted_note)
         self.delete.set_visible(bool(note))
         self.delete.set_sensitive(bool(note))
+        if deleted_note:
+            self.delete.add_css_class("permanent")
+            set_icon_tone(self.delete.get_child(), "danger")
+        else:
+            self.delete.remove_css_class("permanent")
+            set_icon_tone(self.delete.get_child(), "auto")
         self.delete.set_tooltip_text(
             "Delete permanently"
-            if note and self.deleted(note)
+            if deleted_note
             else "Move to Recently Deleted"
         )
         self.editor.set_editable(editable)
@@ -1306,13 +1321,16 @@ class Window(Workspace, Gtk.ApplicationWindow):
         dirty = n.original != n.text
         if self.deleted(n):
             self.state_pill.set_text("Recently Deleted")
+            self.state_pill.add_css_class("danger")
             self.state_pill.set_visible(True)
             state = "Read only"
         elif self.editor.source:
             self.state_pill.set_text("Markdown")
+            self.state_pill.remove_css_class("danger")
             self.state_pill.set_visible(True)
             state = "Saving…" if dirty else "Saved"
         else:
+            self.state_pill.remove_css_class("danger")
             self.state_pill.set_visible(False)
             state = "Saving…" if dirty else "Saved"
         words = self.editor.words

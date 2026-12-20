@@ -24,7 +24,20 @@ button {
   min-height: 2rem;
   min-width: 2rem;
   padding: 0.15rem 0.3rem;
+  outline: none;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+button:focus {
+  outline: none;
+}
+
+button:focus-visible,
+menubutton:focus-visible > button,
+dropdown:focus-visible > button,
+checkbutton:focus-visible > check {
+  outline: 2px solid rgba(37, 99, 235, 0.45);
+  outline-offset: -2px;
 }
 
 button:hover {
@@ -41,8 +54,18 @@ button:disabled {
 }
 
 .danger-btn:hover {
-  background: rgba(220, 38, 38, 0.09);
+  background: rgba(220, 38, 38, 0.10);
   color: #dc2626;
+}
+
+.danger-btn.permanent {
+  background: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+}
+
+.danger-btn.permanent:hover {
+  background: rgba(220, 38, 38, 0.16);
+  color: #b91c1c;
 }
 
 /* Three-pane tonal surfaces */
@@ -367,6 +390,11 @@ searchentry:focus-within {
   padding: 0.07rem 0.55rem;
 }
 
+.state-pill.danger {
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.10);
+}
+
 .editor {
   font-size: 12pt;
   caret-color: #2563eb;
@@ -399,11 +427,61 @@ popover contents {
   border-radius: 0.45rem;
   font-size: 0.929rem;
   color: #2f3542;
+  outline: none;
 }
 
-.action:hover {
+.action:hover,
+.action:focus-visible {
   background: #eef4fe;
   color: #1d4ed8;
+  outline: none;
+}
+
+.action.destructive-action {
+  color: #c81e1e;
+}
+
+.action.destructive-action:hover,
+.action.destructive-action:focus-visible {
+  background: rgba(220, 38, 38, 0.10);
+  color: #b91c1c;
+  outline: none;
+}
+
+tooltip.background {
+  background: #181b20;
+  color: #f1f5f9;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+dropdown > button,
+spinbutton {
+  background: #ffffff;
+  color: #181b20;
+  border: 1px solid #dfe3ea;
+  border-radius: 0.5rem;
+}
+
+dropdown > button:hover {
+  background: #f8f9fb;
+}
+
+spinbutton:focus-within {
+  border-color: #60a5fa;
+  box-shadow: inset 0 0 0 1px #60a5fa;
+}
+
+checkbutton check {
+  border-radius: 0.3rem;
+  border: 1px solid #c5ccd7;
+}
+
+checkbutton check:checked {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
 }
 
 /* Primary action & welcome */
@@ -553,6 +631,14 @@ window.dark button {
   color: #cbd5e1;
 }
 
+window.dark button:focus-visible,
+window.dark menubutton:focus-visible > button,
+window.dark dropdown:focus-visible > button,
+window.dark checkbutton:focus-visible > check {
+  outline: 2px solid rgba(96, 165, 250, 0.50);
+  outline-offset: -2px;
+}
+
 window.dark button:hover {
   background: rgba(255, 255, 255, 0.07);
   color: #f8fafc;
@@ -564,6 +650,16 @@ window.dark button:active {
 
 window.dark .danger-btn:hover {
   background: rgba(248, 113, 113, 0.14);
+  color: #fca5a5;
+}
+
+window.dark .danger-btn.permanent {
+  background: rgba(248, 113, 113, 0.10);
+  color: #f87171;
+}
+
+window.dark .danger-btn.permanent:hover {
+  background: rgba(248, 113, 113, 0.20);
   color: #fca5a5;
 }
 
@@ -618,7 +714,7 @@ window.dark .folder:hover {
 
 window.dark .folder.chosen {
   background: #242e40;
-  border-color: transparent;
+  border-color: rgba(96, 165, 250, 0.22);
   box-shadow: none;
   color: #ffffff;
 }
@@ -734,6 +830,11 @@ window.dark .state-pill {
   background: rgba(96, 165, 250, 0.16);
 }
 
+window.dark .state-pill.danger {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.16);
+}
+
 window.dark .editor {
   caret-color: #60a5fa;
 }
@@ -755,9 +856,49 @@ window.dark .action {
   color: #d8dee9;
 }
 
-window.dark .action:hover {
+window.dark .action:hover,
+window.dark .action:focus-visible {
   background: rgba(96, 165, 250, 0.14);
   color: #93c5fd;
+  outline: none;
+}
+
+window.dark .action.destructive-action {
+  color: #f87171;
+}
+
+window.dark .action.destructive-action:hover,
+window.dark .action.destructive-action:focus-visible {
+  background: rgba(248, 113, 113, 0.14);
+  color: #fca5a5;
+  outline: none;
+}
+
+window.dark dropdown > button,
+window.dark spinbutton {
+  background: #22252d;
+  color: #e2e5ec;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+window.dark dropdown > button:hover {
+  background: #282c36;
+}
+
+window.dark spinbutton:focus-within {
+  border-color: #77adff;
+  box-shadow: inset 0 0 0 1px #77adff;
+}
+
+window.dark checkbutton check {
+  border-color: #4b5565;
+  background: #22252d;
+}
+
+window.dark checkbutton check:checked {
+  background: #3b82f6;
+  border-color: #60a5fa;
+  color: #ffffff;
 }
 
 window.dark .primary {
@@ -833,10 +974,14 @@ window.dark .paper .bar button.restore {
 /* Shared note, folder and error dialogs */
 window.note-dialog {
   border-radius: 16px;
+  border: 1px solid #dfe3ea;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
 }
 
 window.dark.note-dialog {
   background: #23262e;
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
 }
 
 .dialog-body {
