@@ -822,6 +822,7 @@ class Window(Workspace, Gtk.ApplicationWindow):
             ("Insert or edit table…", self.insert_table),
             ("Link to note…", self.insert_link),
             ("Rename file…", self.rename_note),
+            ("Show in Files", self.show_in_files),
             ("Duplicate note", self.duplicate_note),
             ("Find in note…", self.open_find),
             ("Copy Markdown", lambda: self.get_clipboard().set(self.note.text)),
@@ -1629,6 +1630,22 @@ class Window(Workspace, Gtk.ApplicationWindow):
         elif self.layout_mode == "compact" and note is None and self.compact_view == "editor":
             self.compact_view = "list"
             self._sync_responsive_layout()
+
+    def show_in_files(self):
+        if not self.note or self.deleted(self.note) or not self.flush():
+            return
+        file = Gio.File.new_for_path(str(self.note.path))
+        if not file.query_exists():
+            self.error("This note's file is no longer on disk. Try Reload from disk.")
+            return
+        # The portal selects the file where the file manager supports it, else opens the folder.
+        Gtk.FileLauncher.new(file).open_containing_folder(self, None, self._finish_show_in_files)
+
+    def _finish_show_in_files(self, launcher, result):
+        try:
+            launcher.open_containing_folder_finish(result)
+        except GLib.Error as error:
+            self.error(error.message)
 
     def duplicate_note(self):
         if not self.note or not self.flush():

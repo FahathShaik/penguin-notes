@@ -23,6 +23,31 @@ class WindowTests(unittest.TestCase):
         self.w.open_library(self.root)
         self.e = self.w.editor
 
+    def test_show_in_files(self):
+        w = self.w
+        w.new()
+        self.e.b.insert_at_cursor("Reveal me")
+        w.flush()
+        path = w.note.path
+        self.assertIn("Show in Files", [label for label, _ in w.note_items()])
+        with patch.object(app.Gtk.FileLauncher, "open_containing_folder") as launch:
+            w.show_in_files()
+        launch.assert_called_once_with(w, None, w._finish_show_in_files)
+        path.unlink()
+        with patch.object(app.Gtk.FileLauncher, "open_containing_folder") as launch, patch.object(
+            w, "error"
+        ) as error:
+            w.show_in_files()
+        launch.assert_not_called()
+        error.assert_called_once()
+        w.new()
+        self.e.b.insert_at_cursor("Trashed")
+        w.flush()
+        w.trash()
+        w.select_scope("trash")
+        w.select(w.note)
+        self.assertNotIn("Show in Files", [label for label, _ in w.note_items()])
+
     def test_edit_and_reopen(self):
         w = self.w
         w.new()
