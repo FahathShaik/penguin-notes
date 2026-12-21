@@ -19,7 +19,11 @@ XDG_CONFIG_HOME="$(mktemp -d)" ./penguin.py
 GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -v
 ```
 
-Keep changes focused. Add regression tests for parsing, editing or storage. Check both themes for visual changes. For performance work, run `python3 benchmark.py` in a graphical session.
+Keep changes focused. Add regression tests for parsing, editing or storage. Check both themes for visual changes. In a graphical session, you can also run `python3 -m unittest discover -s tests -v`. Tests use temporary folders.
+
+## Performance check
+
+Run `python3 benchmark.py` in a graphical session. It opens a temporary library of 200 notes and reports median handler times after two warm-ups. The typing case inserts characters near the start of a 500-item formatted checklist. The save case includes the file write and filesystem sync. These timings exclude deferred painting and the intentional autosave delay. The benchmark does not use your notes or change your configured folder.
 
 ## Releases
 
