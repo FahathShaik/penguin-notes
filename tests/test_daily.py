@@ -70,6 +70,16 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("(../.penguin/images/", self.note.path.read_text())
         self.assertEqual(self.note.original, self.note.path.read_text())
 
+    def test_legacy_windows_image_exports_and_moves_with_forward_slashes(self):
+        link = daily.store_image(self.root, self.note, b"picture")
+        self.assertIn("(.penguin/images/", link)
+        self.note.text += "\n" + link.replace("/", "\\")
+        self.lib.save(self.note)
+        self.assertIn("data:image/png;base64,", export_html(self.note, self.root))
+        self.lib.move(self.note, self.lib.folder("Work"))
+        self.assertIn(link.replace("](", "](../"), self.note.path.read_text())
+        self.assertIn("data:image/png;base64,", export_html(self.note, self.root))
+
     def test_html_embeds_managed_images_and_escapes_cells(self):
         self.note.text += "\n" + daily.store_image(self.root, self.note, b"picture")
         self.note.text += "\n| A |\n| --- |\n| <script> |"

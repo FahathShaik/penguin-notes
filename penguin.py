@@ -323,7 +323,8 @@ class Window(Workspace, Gtk.ApplicationWindow):
         self.sort_title = bool(self.state.get("sort_title", False))
         self.build()
         preferred = None
-        if restore_note:
+        if isinstance(restore_note, str) and restore_note:
+            restore_note = daily.portable_key(restore_note)
             for candidate in lib.notes:
                 if lib.key(candidate) == restore_note:
                     preferred = candidate
