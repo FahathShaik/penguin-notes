@@ -484,6 +484,63 @@ checkbutton check:checked {
   color: #ffffff;
 }
 
+.menu-heading {
+  margin: 0.643rem 0.786rem 0.214rem;
+  font-size: 0.857rem;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.library-switcher {
+  margin: 0.214rem;
+}
+
+.library-entry .action {
+  min-height: 2.143rem;
+  padding: 0.214rem 0.714rem;
+}
+
+.current-library .action {
+  background: #edf4ff;
+  color: #1d4ed8;
+  padding: 0.429rem 0.714rem;
+}
+
+window.dark .current-library .action {
+  background: #253753;
+  color: #a5caff;
+}
+
+.library-title {
+  font-weight: 500;
+}
+
+.current-library .library-title {
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.menu-shortcut {
+  font-size: 0.857rem;
+  opacity: 0.82;
+}
+
+.library-footer {
+  margin-top: 0.357rem;
+  padding-top: 0.357rem;
+  border-top: 1px solid rgba(128, 140, 160, 0.28);
+}
+
+button.library-forget, .menu-chevron {
+  font-size: 1.286rem;
+  opacity: 0.65;
+}
+
+button.library-forget:hover, button.library-forget:focus-visible {
+  background: rgba(128, 140, 160, 0.16);
+  opacity: 1;
+}
+
 /* Primary action & welcome */
 .primary {
   background: #2563eb;
