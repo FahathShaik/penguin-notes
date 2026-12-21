@@ -14,6 +14,7 @@ install -m755 penguin.py install-launcher.sh "$app/"
 install -m644 daily.py editor.py library.py widgets.py workspace.py style.css LICENSE README.md "$app/"
 install -m644 icons/*.svg icons/LICENSE "$app/icons/"
 install -Dm644 docs/penguin-notes.png "$app/docs/penguin-notes.png"
+install -m644 docs/guide.md "$app/docs/"
 tar -C "$stage" --owner=0 --group=0 -czf "dist/$name-$version.tar.gz" "$name-$version"
 
 mkdir -p "$deb/DEBIAN" "$deb/usr/share/$name" "$deb/usr/bin" "$deb/usr/share/doc/$name"
