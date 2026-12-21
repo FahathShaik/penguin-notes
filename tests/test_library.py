@@ -1,7 +1,9 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from daily import library_id
 from library import Library, export_html
 
 
@@ -52,6 +54,30 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(len(Library(self.root).notes), 2)
         self.lib.move(a, dest)
         self.assertEqual(a.path.read_text(), "Title")
+
+    def test_native_pins_links_and_snapshots_survive_rename_and_trash(self):
+        work = self.lib.folder("Work")
+        relative = Path("Work") / "Plan.md"
+        (self.root / relative).write_text("# Plan")
+        self.lib.pins.write_text(json.dumps([str(relative)]))
+        history = self.lib.meta / "history" / library_id(str(relative))
+        history.mkdir(parents=True)
+        (history / "1.txt").write_text("First draft")
+        lib = Library(self.root)
+        note, = lib.notes
+        self.assertEqual(lib.pinned, {"Work/Plan.md"})
+        index = lib.new(self.root)
+        index.text = f"# Index\n[[{relative}]]"
+        lib.save(index)
+        lib.rename_note(note, "Route")
+        self.assertEqual(index.path.read_text(), "# Index\n[[Work/Route.md]]")
+        self.assertEqual(json.loads(lib.pins.read_text()), ["Work/Route.md"])
+        lib.move(note, lib.trash / "Work")
+        self.assertTrue(lib.is_deleted(note))
+        self.assertFalse(lib.pinned)
+        lib.move(note, work)
+        self.assertFalse(lib.is_deleted(note))
+        self.assertEqual(lib.versions(note)[0].read_text(), "First draft")
 
     def test_restore_registers_nested_folders_once_without_reload(self):
         folder = self.root / "Work" / "Trips"

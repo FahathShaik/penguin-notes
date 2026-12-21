@@ -47,6 +47,18 @@ class WindowTests(unittest.TestCase):
         w.select_scope("trash")
         w.select(w.note)
         self.assertNotIn("Show in Files", [label for label, _ in w.note_items()])
+    def test_restore_and_open_nested_note_by_native_or_portable_key(self):
+        relative = Path("Work") / "Plan.md"
+        self.w.lib.folder("Work")
+        (self.root / relative).write_text("# Plan")
+        (self.root / "Index.md").write_text("# Index")
+        self.w.open_library(self.root, restore_note=str(relative))
+        self.assertEqual(self.w.note.path, self.root / relative)
+        for key in (str(relative), relative.as_posix()):
+            self.w.open_link("[[Index.md]]")
+            self.assertEqual(self.w.note.path, self.root / "Index.md")
+            self.w.open_link(f"[[{key}]]")
+            self.assertEqual(self.w.note.path, self.root / relative)
 
     def test_edit_and_reopen(self):
         w = self.w

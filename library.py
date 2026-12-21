@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from daily import block_html, blocks, library_id, rebase_images, rewrite_links
+from daily import block_html, blocks, library_id, portable_key, rebase_images, rewrite_links
 
 TAG_RE = re.compile(r"(?<![\w/])#([\w-]+)")
 CHECKBOX_RE = re.compile(r"(?m)^[ \t]*[-*] \[[ xX]\] ?")
@@ -115,7 +115,6 @@ class Library:
         self.root = Path(root).expanduser().resolve()
         self.meta = self.root / ".penguin"
         self.trash = self.meta / "trash"
-        self._trash_prefix = f".penguin{os.sep}trash{os.sep}"
         self.trash.mkdir(parents=True, exist_ok=True)
         self.pins = self.meta / "pins.json"
         self.pinned = set()
@@ -131,7 +130,7 @@ class Library:
         try:
             data = json.loads(self.pins.read_text(encoding="utf8"))
             if isinstance(data, list):
-                self.pinned = {item for item in data if isinstance(item, str)}
+                self.pinned = {portable_key(item) for item in data if isinstance(item, str)}
             else:
                 self.errors.append(ValueError("Invalid pins.json format."))
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -237,7 +236,8 @@ class Library:
         return conflict
 
     def history_dir(self, note):
-        return self.meta / "history" / library_id(self.key(note))
+        # Local snapshots have always been indexed by the native relative path.
+        return self.meta / "history" / library_id(note.path.relative_to(self.root))
 
     def versions(self, note):
         folder = self.history_dir(note)
@@ -274,10 +274,10 @@ class Library:
 
     def key(self, note):
         if note._key_path is not note.path or note._key_root is not self.root:
-            note._key = str(note.path.relative_to(self.root))
+            note._key = note.path.relative_to(self.root).as_posix()
             note._key_path = note.path
             note._key_root = self.root
-            note._deleted = note._key.startswith(self._trash_prefix)
+            note._deleted = note._key.startswith(".penguin/trash/")
         return note._key
 
     def is_deleted(self, note):
@@ -358,7 +358,7 @@ class Library:
         return len(trashed)
 
     def plan_rewrites(self, moves):
-        paths = {self.key(n): str(dest.relative_to(self.root)) for n, dest in moves}
+        paths = {self.key(n): dest.relative_to(self.root).as_posix() for n, dest in moves}
         destinations = {n.path: dest for n, dest in moves}
         changes = []
         for note in self.notes:
