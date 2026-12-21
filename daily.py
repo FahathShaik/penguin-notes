@@ -13,7 +13,10 @@ from pathlib import Path
 
 TASK = re.compile(r"^(\s*)[-*] \[([ xX])\] ")
 WIKI = re.compile(r"\[\[([^\]\n]+)\]\]")
-IMAGE = re.compile(r"!\[([^\]]*)\]\((?:\.\./|\./)*\.penguin/images/([a-f0-9]{64}\.png)\)")
+# Older Windows notes used backslashes, sometimes mixed with forward slashes.
+IMAGE = re.compile(
+    r"!\[([^\]]*)\]\((?:\.{1,2}[/\\])*\.penguin[/\\]images[/\\]([a-f0-9]{64}\.png)\)"
+)
 TEMPLATES = {
     "Daily plan": "# {date} — Plan\n\n## Priorities\n- [ ] \n\n## Notes\n\n## Review\n",
     "Meeting": "# Meeting — {date}\n\n## Attendees\n\n## Decisions\n\n## Actions\n- [ ] ",
@@ -119,6 +122,11 @@ def table_markdown(rows):
     )
 
 
+def portable_key(key):
+    """Read native Windows keys without changing literal backslashes on Linux."""
+    return key.replace(os.sep, "/")
+
+
 def rewrite_links(text, paths):
     """Only rewrite explicit library paths outside Markdown code examples."""
     if not paths or "[[" not in text:
@@ -127,7 +135,7 @@ def rewrite_links(text, paths):
     def replace(match):
         if match.start() and match.string[match.start() - 1] == "\\":
             return match[0]
-        target = paths.get(match[1])
+        target = paths.get(portable_key(match[1]))
         return f"[[{target}]]" if target else match[0]
 
     lines = []
@@ -153,9 +161,9 @@ def rewrite_links(text, paths):
 
 
 def rebase_images(text, root, folder):
-    if ".penguin/images/" not in text:
+    if ".penguin" not in text:
         return text
-    prefix = os.path.relpath(root / ".penguin" / "images", folder)
+    prefix = portable_key(os.path.relpath(root / ".penguin" / "images", folder))
     return IMAGE.sub(lambda m: f"![{m[1]}]({prefix}/{m[2]})", text)
 
 
@@ -175,7 +183,7 @@ def store_image(root, note, png):
     if not path.exists():
         with path.open("xb") as file:
             file.write(png)
-    return f"![Image]({os.path.relpath(path, note.path.parent)})"
+    return f"![Image]({portable_key(os.path.relpath(path, note.path.parent))})"
 
 
 def block_html(kind, value, root):

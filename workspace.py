@@ -435,8 +435,11 @@ class Workspace:
             Gio.AppInfo.launch_default_for_uri(url, None)
             return
         name = url[2:-2].casefold()
-        notes = [n for n in self.lib.notes if not self.deleted(n) and name in
-                 (self.lib.key(n).casefold(), n.title.casefold(), n.path.stem.casefold())]
+        key = daily.portable_key(name)
+        notes = [n for n in self.lib.notes if not self.deleted(n) and (
+            key == self.lib.key(n).casefold()
+            or name in (n.title.casefold(), n.path.stem.casefold())
+        )]
         if len(notes) == 1:
             self.select_scope(None, notes[0])
         elif notes:
