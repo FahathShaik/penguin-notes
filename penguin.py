@@ -953,16 +953,17 @@ class Window(Workspace, Gtk.ApplicationWindow):
             flow.set_margin_start(4)
             flow.set_margin_end(4)
             for tag in tags:
+                scope = "#" + tag
                 chip = button(
-                    None, "#" + tag, lambda t=tag: self.navigate("#" + t), "#" + tag
+                    None, scope, lambda s=scope: self.navigate(None if self.scope == s else s), scope
                 )
                 chip.get_child().set_ellipsize(Pango.EllipsizeMode.END)
                 chip.get_child().set_max_width_chars(18)
                 chip.add_css_class("chip")
                 chip.set_halign(Gtk.Align.START)
-                if self.scope == "#" + tag:
+                if self.scope == scope:
                     chip.add_css_class("chosen")
-                self.nav_buttons["#" + tag] = chip
+                self.nav_buttons[scope] = chip
                 flow.append(chip)
                 if flow_child := chip.get_parent():
                     flow_child.set_focusable(False)

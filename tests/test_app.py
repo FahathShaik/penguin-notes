@@ -171,6 +171,23 @@ class WindowTests(unittest.TestCase):
                 e.get_iter_at_location(x, y)
         self.assertEqual(e.text(), text)
 
+    def test_click_active_tag_returns_to_all_notes(self):
+        w = self.w
+        for tag in ("demo", "history"):
+            (self.root / f"{tag}.md").write_text(f"{tag}\n#{tag}", encoding="utf8")
+        w.reload()
+        for tag in ("#demo", "#history"):
+            w.nav_buttons[tag].emit("clicked")
+            self.assertEqual(w.scope, tag)
+            self.assertTrue(w.nav_buttons[tag].has_css_class("chosen"))
+            self.assertEqual([n.title for n in w.matches()], [tag[1:]])
+        self.assertFalse(w.nav_buttons["#demo"].has_css_class("chosen"))
+        w.nav_buttons["#history"].emit("clicked")
+        self.assertIsNone(w.scope)
+        self.assertTrue(w.nav_buttons[None].has_css_class("chosen"))
+        self.assertFalse(w.nav_buttons["#history"].has_css_class("chosen"))
+        self.assertEqual(len(w.matches()), 2)
+
     def test_folder_clicks_keep_dividers_and_sidebar_stable(self):
         w = self.w
         w.new()
