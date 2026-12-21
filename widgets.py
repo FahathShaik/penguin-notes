@@ -1,4 +1,6 @@
 """Shared GTK controls and cached icons."""
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from editor import Gtk, Gdk, Gsk, Graphene, Pango, GLib
@@ -210,7 +212,7 @@ def menu(name, tip, items, text=None, size=16):
     w.set_has_frame(False)
 
     def create(*_):
-        pop = action_popover(items())
+        pop = action_popover(items(), w.get_root())
         pop.connect("closed", lambda *_: w.set_popover(None))
         w.set_popover(pop)
 
@@ -230,16 +232,122 @@ def is_destructive_action(title):
     return any(title.startswith(prefix) for prefix in DESTRUCTIVE_LABELS)
 
 
-def action_popover(items):
+@dataclass
+class LibraryEntry:
+    path: Path
+    activate: Callable
+    forget: Callable | None = None
+
+
+def library_title(path, paths):
+    # Keep enough whole folders to tell identically named libraries apart.
+    for depth in range(1, len(path.parts) + 1):
+        suffix = path.parts[-depth:]
+        if all(other == path or other.parts[-depth:] != suffix for other in paths):
+            return "  /  ".join(suffix)
+    return str(path)
+
+
+def library_row(entry, paths, run):
+    path = entry.path
+    current = entry.forget is None
+    row = box(css="library-entry")
+    tip = f"Open folder in Files — {path}" if current else str(path)
+    pick = button(None, tip, lambda: run(entry.activate))
+    pick.add_css_class("action")
+    pick.set_hexpand(True)
+    inner = box(gap=10)
+    inner.append(icon("folder", 17, tone="auto" if current else "muted"))
+    title = label(library_title(path, paths), "library-title", True)
+    title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+    inner.append(title)
+    if current:
+        row.add_css_class("current-library")
+        inner.append(label("Current", "menu-shortcut"))
+        inner.append(label("↗"))
+    pick.update_property([Gtk.AccessibleProperty.LABEL], [tip])
+    pick.set_child(inner)
+    row.append(pick)
+    if not current:
+        hint = f"Forget {path} without deleting files"
+        forget = button(None, hint, lambda: run(entry.forget), "×")
+        forget.add_css_class("library-forget")
+        forget.update_property([Gtk.AccessibleProperty.LABEL], [hint])
+        row.append(forget)
+    return row
+
+
+def library_pages(entries, choose, actions, run, window):
+    pages = Gtk.Stack(vhomogeneous=False)
+    scale = text_scale()
+    width = round(308 * scale)
+    if window and window.get_width() > 0:
+        # Leave room for the popover padding and shadow on compact windows.
+        width = min(width, max(1, window.get_width() - 40))
+    pages.set_size_request(width, -1)
+    actions.set_propagate_natural_width(False)
+    actions.set_min_content_width(-1)
+    main = box(True, 2, "library-switcher")
+    paths = [entry.path for entry in entries]
+    main.append(library_row(entries[0], paths, run))
+    if len(entries) > 1:
+        main.append(label("Recent libraries", "menu-heading"))
+        recent = box(True, 1)
+        for entry in entries[1:]:
+            recent.append(library_row(entry, paths, run))
+        area = scroll(recent)
+        area.set_propagate_natural_height(True)
+        area.set_max_content_height(round(200 * scale))
+        area.set_overlay_scrolling(False)
+        main.append(area)
+
+    def navigation(text, symbol, callback):
+        item = button(None, text, callback)
+        item.add_css_class("action")
+        line = box(gap=10)
+        if symbol:
+            line.append(icon(symbol, 17, tone="muted"))
+        line.append(label(text, expand=True))
+        item.set_child(line)
+        return item
+
+    footer = box(True, 2, "library-footer")
+    footer.append(navigation(choose[0], "folder-plus", lambda: run(choose[1])))
+    more = navigation("Tools and settings", "commands", lambda: show("tools", back))
+    more.get_child().append(label("›", "menu-chevron"))
+    footer.append(more)
+    main.append(footer)
+    tools = box(True, 2)
+    back = navigation("‹   Libraries", None, lambda: show("libraries", more))
+    tools.append(back)
+    tools.append(actions)
+    pages.add_named(main, "libraries")
+    pages.add_named(tools, "tools")
+
+    def show(name, focus):
+        pages.set_visible_child_name(name)
+        focus.grab_focus()
+
+    return pages
+
+
+def action_popover(items, window=None):
     pop = Gtk.Popover(has_arrow=False)
     pop.add_css_class("menu-pop")
     content = box(True, 2)
+    libraries = [item for item in items if isinstance(item, LibraryEntry)]
+    if libraries:
+        choose, *items = [item for item in items if not isinstance(item, LibraryEntry)]
 
     def run(fn):
         pop.popdown()
         fn()
 
-    for title, callback, *secondary in items:
+    for entry in items:
+        if isinstance(entry, str):
+            content.append(label(entry, "menu-heading"))
+            continue
+        title, callback, *secondary = entry
         item = button(None, title, lambda f=callback: run(f), title)
         item.add_css_class("action")
         if is_destructive_action(title):
@@ -247,7 +355,13 @@ def action_popover(items):
         item.get_child().set_xalign(0)
         item.get_child().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         item.get_child().set_max_width_chars(36)
-        if secondary:
+        if secondary and isinstance(secondary[0], str):
+            line = box(gap=8)
+            line.append(label(title, expand=True))
+            line.append(label(secondary[0], "menu-shortcut"))
+            item.set_child(line)
+            content.append(item)
+        elif secondary:
             row = box(gap=2)
             item.set_hexpand(True)
             row.append(item)
@@ -260,9 +374,9 @@ def action_popover(items):
             content.append(item)
     area = scroll(content)
     area.set_propagate_natural_height(True)
-    area.set_max_content_height(410)
+    area.set_max_content_height(360 if libraries else 410)
     area.set_min_content_width(192)
     area.set_propagate_natural_width(True)
     area.set_max_content_width(320)
-    pop.set_child(area)
+    pop.set_child(library_pages(libraries, choose, area, run, window) if libraries else area)
     return pop

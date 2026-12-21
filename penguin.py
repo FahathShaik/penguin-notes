@@ -9,6 +9,7 @@ from gi.repository import Gio, GLib
 from editor import Editor, Gdk, Gtk, Pango, css_font_family, resolve_font_family
 from library import Library, export_html
 from widgets import (
+    LibraryEntry,
     ResponsiveLayout,
     box,
     button,
@@ -737,34 +738,32 @@ class Window(Workspace, Gtk.ApplicationWindow):
             "light": "Theme: Light (switch to Dark)",
             "dark": "Theme: Dark (switch to System)",
         }[self.theme]
+        recent = [
+            LibraryEntry(path, lambda p=path: self.open_library(p),
+                         lambda p=path: self.forget_library(p))
+            for path in self.recent_libraries if path != self.lib.root
+        ]
         return [
-            (
-                "Open folder in Files",
-                lambda: Gio.AppInfo.launch_default_for_uri(
-                    self.lib.root.as_uri(), None
-                ),
-            ),
+            LibraryEntry(self.lib.root, lambda: Gio.AppInfo.launch_default_for_uri(
+                self.lib.root.as_uri(), None
+            )),
             ("Choose another folder…", self.choose),
-            *[
-                (
-                    str(path),
-                    lambda p=path: self.open_library(p),
-                    ("Forget", lambda p=path: self.forget_library(p)),
-                )
-                for path in self.recent_libraries if path != self.lib.root
-            ],
-            ("Commands and notes   Ctrl+K", self.commands),
+            *recent,
+            "Workspace",
+            ("Commands and notes", self.commands, "Ctrl+K"),
+            ("New folder…", self.new_folder),
+            ("Focus mode", self.focus_mode, "F11"),
             ("Writing preferences…", self.typography),
-            ("Focus mode   F11", self.focus_mode),
+            ("Set up global capture…", self.global_capture),
+            ("Reload from disk", self.reload),
+            "Backups",
             ("Back up now", lambda: self.backup_now(True)),
             ("Open backups", self.open_backups),
-            ("Set up global capture…", self.global_capture),
-            ("New folder…", self.new_folder),
+            "Appearance",
             (theme_label, lambda: self.apply_theme(next_theme)),
             (f"Larger text  ({self.font_size}pt)", lambda: self.adjust_font(1)),
             ("Smaller text", lambda: self.adjust_font(-1)),
             ("Reset text size", self.reset_font),
-            ("Reload from disk", self.reload),
         ]
 
     def list_menu_items(self):
