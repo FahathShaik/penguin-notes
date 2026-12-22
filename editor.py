@@ -1,5 +1,5 @@
 import re
-from daily import IMAGE, TASK, WIKI, attachment, table_at
+from daily import CODE_SPAN, IMAGE, TASK, WIKI, attachment, table_at
 from pathlib import Path
 
 import gi
@@ -631,9 +631,10 @@ class Editor(Gtk.TextView):
             if not any(la <= a and b <= lb for la, lb in link_spans):
                 tag("link", a, b)
                 link_spans.append((a, b))
+        skip_spans = link_spans + [m.span() for m in CODE_SPAN.finditer(line)]
         for m in TAG.finditer(line):
             a, b = m.span()
-            if not any(la <= a and b <= lb for la, lb in link_spans):
+            if not any(la <= a and b <= lb for la, lb in skip_spans):
                 tag("tag", a, b)
 
     def replace(self, a, b, value, select=None):

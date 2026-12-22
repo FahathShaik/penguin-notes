@@ -26,6 +26,18 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("books", n.tags)
         self.assertEqual(Library(self.root).notes[0].text, n.text)
 
+    def test_tags_ignore_fenced_code(self):
+        n = self.create("Title #a\n```c\n#include <x>\n```\n~~~\n#define\n~~~\n#b")
+        self.assertEqual(n.tags, frozenset({"a", "b"}))
+
+    def test_tags_ignore_inline_code(self):
+        n = self.create("Title\nUse `#fff` or ``a ` #000`` with #css")
+        self.assertEqual(n.tags, frozenset({"css"}))
+
+    def test_tags_survive_unmatched_backtick_and_nested_lists(self):
+        n = self.create("Title\nA stray ` before #one\n- item\n    - nested #two")
+        self.assertEqual(n.tags, frozenset({"one", "two"}))
+
     def test_conflict(self):
         n = self.create("Initial")
         path = n.path

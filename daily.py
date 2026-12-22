@@ -13,6 +13,7 @@ from pathlib import Path
 
 TASK = re.compile(r"^(\s*)[-*] \[([ xX])\] ")
 WIKI = re.compile(r"\[\[([^\]\n]+)\]\]")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 # Older Windows notes used backslashes, sometimes mixed with forward slashes.
 IMAGE = re.compile(
     r"!\[([^\]]*)\]\((?:\.{1,2}[/\\])*\.penguin[/\\]images[/\\]([a-f0-9]{64}\.png)\)"
@@ -127,6 +128,31 @@ def portable_key(key):
     return key.replace(os.sep, "/")
 
 
+def fenced_lines(text):
+    """Yield each line with its ending and whether it belongs to fenced code."""
+    fence = None
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip(" ")
+        if fence:
+            if re.fullmatch(fence + r"+\s*", stripped):
+                fence = None
+            yield line, True
+        elif opening := re.match(r"`{3,}|~{3,}", stripped):
+            fence = opening[0]
+            yield line, True
+        else:
+            yield line, False
+
+
+def without_code(text):
+    """Drop fenced code and blank out inline code spans."""
+    if "`" not in text and "~~~" not in text:
+        return text
+    return "".join(
+        CODE_SPAN.sub(" ", line) for line, fenced in fenced_lines(text) if not fenced
+    )
+
+
 def rewrite_links(text, paths):
     """Only rewrite explicit library paths outside Markdown code examples."""
     if not paths or "[[" not in text:
@@ -139,18 +165,11 @@ def rewrite_links(text, paths):
         return f"[[{target}]]" if target else match[0]
 
     lines = []
-    fence = None
-    for line in text.splitlines(keepends=True):
-        stripped = line.lstrip(" ")
-        if fence:
-            if re.fullmatch(fence + r"+\s*", stripped):
-                fence = None
-        elif opening := re.match(r"`{3,}|~{3,}", stripped):
-            fence = opening[0]
-        elif "[[" in line and not line.startswith(("    ", "\t")):
+    for line, fenced in fenced_lines(text):
+        if not fenced and "[[" in line and not line.startswith(("    ", "\t")):
             parts = []
             start = 0
-            for code in re.finditer(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", line):
+            for code in CODE_SPAN.finditer(line):
                 parts.append(WIKI.sub(replace, line[start:code.start()]))
                 parts.append(code[0])
                 start = code.end()
