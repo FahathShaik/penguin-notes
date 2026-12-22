@@ -14,7 +14,7 @@ Reload external edits before reorganizing your library.
 
 ## Writing and shortcuts
 
-Select text and use the toolbar for bold, italic, headings, strikethrough, inline code, lists or tasks. Click a task circle to check it off. Enter continues a list and a second Enter on an empty item ends it. Add tags such as `#ideas` anywhere. Search filters notes in the current folder or tag. Select **All Notes** to search across the library.
+Select text and use the toolbar for bold, italic, headings, strikethrough, inline code, lists or tasks. Click a task circle to check it off. Enter continues a list and a second Enter on an empty item ends it. Add tags such as `#ideas` anywhere outside code. Search filters notes in the current folder or tag. Select **All Notes** to search across the library.
 
 | Shortcut | Action |
 | --- | --- |

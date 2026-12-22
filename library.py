@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from daily import block_html, blocks, library_id, portable_key, rebase_images, rewrite_links
+from daily import (
+    block_html, blocks, library_id, portable_key, rebase_images, rewrite_links, without_code,
+)
 
 TAG_RE = re.compile(r"(?<![\w/])#([\w-]+)")
 CHECKBOX_RE = re.compile(r"(?m)^[ \t]*[-*] \[[ xX]\] ?")
@@ -99,7 +101,7 @@ class Note:
     def tags(self):
         self._sync_meta()
         if self._tags is None:
-            self._tags = frozenset(TAG_RE.findall(self.text.casefold()))
+            self._tags = frozenset(TAG_RE.findall(without_code(self.text).casefold()))
         return self._tags
 
     @property

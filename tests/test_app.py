@@ -208,6 +208,12 @@ class WindowTests(unittest.TestCase):
                 e.get_iter_at_location(x, y)
         self.assertEqual(e.text(), text)
 
+    def test_inline_code_is_not_styled_as_tag(self):
+        self.e.b.set_text("Title\n`#fff` #css")
+        tag = self.e.b.get_tag_table().lookup("tag")
+        self.assertFalse(self.e.at(8).has_tag(tag))
+        self.assertTrue(self.e.at(14).has_tag(tag))
+
     def test_click_active_tag_returns_to_all_notes(self):
         w = self.w
         for tag in ("demo", "history"):
