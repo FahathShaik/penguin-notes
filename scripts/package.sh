@@ -35,6 +35,8 @@ linux() {
 
     deb="$stage/deb"
     tree "$deb/usr"
+    # What Ubuntu says when it asks for the password for an update.
+    install -Dm644 packaging/$id.policy "$deb/usr/share/polkit-1/actions/$id.policy"
     mkdir -p "$deb/DEBIAN"
     cat > "$deb/DEBIAN/control" <<CONTROL
 Package: $name
@@ -44,8 +46,8 @@ Section: utils
 Priority: optional
 Maintainer: FahathShaik <129723395+FahathShaik@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: libc6 (>= 2.39), libgcc-s1, libfontconfig1, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0
-Recommends: mesa-vulkan-drivers, xdg-desktop-portal, xdg-utils
+Depends: libc6 (>= 2.39), libgcc-s1, libfontconfig1, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libssl3t64 | libssl3
+Recommends: ca-certificates, mesa-vulkan-drivers, pkexec, xdg-desktop-portal, xdg-utils
 Homepage: https://github.com/FahathShaik/penguin-notes
 Description: Local Markdown notes and tasks for Linux
  Write notes, tables and tasks in plain Markdown files that stay in a folder

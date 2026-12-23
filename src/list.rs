@@ -3,7 +3,7 @@
 use crate::palette::WIDTH;
 use crate::state::{Dialog, Filter, Menu, State};
 use crate::theme::{self, Theme, style};
-use crate::{SEARCH, from_left, icon_button, notice, today, window_buttons, word_button};
+use crate::{SEARCH, from_left, icon_button, notice, today, update, window_buttons, word_button};
 use jiff::ZonedDateTime;
 use penguin_core::find;
 use penguin_core::library::Note;
@@ -362,7 +362,7 @@ pub fn view(s: &State, t: &'static Theme, maximized: bool, window: (f32, f32)) -
     });
     let back = icon_button(t, "home", "Today (Esc)", &theme::BACK).on_press(|s: &mut State, tx: &mut Tx| s.back(tx));
     let bar = row().key("bar").w_full().h(48.0).px(8.0).gap(2.0).items_center().window_drag();
-    let bar = bar.child(back).child(notice(s, t).pl(8.0).grow(1.0));
+    let bar = bar.child(back).child(notice(s, t).pl(8.0).grow(1.0)).children(update::offer(s, t));
     let act = if s.filter == Filter::Trash {
         word_button(t, "empty", "Empty").on_press(|s: &mut State| s.dialog = Some(Dialog::Empty))
     } else {

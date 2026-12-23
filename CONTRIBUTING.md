@@ -53,6 +53,8 @@ Only repository admins can create, update or delete version tags. To prepare a r
 
 CI runs the checks, then builds and installs the packages for Linux, Windows and macOS. It then creates a draft GitHub release with them, SHA256SUMS and generated release notes. An existing release is left unchanged.
 
+The draft also holds `latest.json`, which installed apps read to find an update. `scripts/manifest.sh` signs it with a secret that only version tags can use; `src/update.rs` has the public half. Installed apps offer the release as soon as the draft is published.
+
 Before publishing manually, review the draft, download the files into one directory, run `sha256sum -c SHA256SUMS` there and test the packages with an empty folder.
 
 Use the bug, enhancement and documentation labels on pull requests to group the notes. Use skip-changelog for changes that should stay out of the release notes.

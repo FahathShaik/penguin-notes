@@ -160,6 +160,8 @@ icons! {
     GEAR = r#"<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>"#;
     // The shape of the "feather" icon of Feather Icons (MIT).
     FEATHER = r#"<path d="M20.240 12.240a6 6 0 0 0-8.490-8.490L5 10.500V19h8.500zM16 8 2.500 21.500M17.500 15H9"/>"#;
+    // The line under it is drawn on its own: it fills up.
+    GET = r#"<path d="M12 4.5v10M7.800 10.300 12 14.500l4.200-4.200"/>"#;
     HOME = r#"<path d="M4.500 11 12 4.500 19.500 11M6.500 9.500V19h11V9.500"/>"#;
     HASH = r#"<path d="M9.700 4.500 8 19.500M16 4.500l-1.700 15M5 9.300h14.500M4.500 14.700H19"/>"#;
     SUN = r#"<circle cx="12" cy="12" r="3.700"/><path d="M12 4v1.200M12 18.800V20M4 12h1.200M18.800 12H20M6.300 6.300l.9.9M16.800 16.800l.9.9M17.700 6.300l-.9.9M7.200 16.800l-.9.9"/>"#;

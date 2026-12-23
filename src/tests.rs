@@ -2473,3 +2473,242 @@ fn the_words_of_a_note_in_the_list_are_in_the_middle_of_its_row() {
         assert!((name[0] - x - 12.0).abs() < 1.0, "{title}: from {}, row from {x}", name[0]);
     }
 }
+
+/// Signs releases in tests. The app itself accepts only its maker's.
+const MAKER: [u8; 32] = [7; 32];
+
+/// Puts a release of `version` in the window's folder, with `file` as the download for `copy`.
+fn release(w: &mut Window, version: &str, copy: update::Copy, file: &[u8], maker: &[u8; 32]) -> PathBuf {
+    use rune_update::packaging::manifest::{ManifestBuildInput, TargetArtifactInput, build_and_sign_manifest, sha256_checksum};
+    let target = TargetArtifactInput {
+        target_key: copy.target(),
+        url: "https://example.org/file".into(),
+        size: file.len() as u64,
+        checksum: sha256_checksum(file),
+        patches: Vec::new(),
+    };
+    let input = ManifestBuildInput {
+        app: "penguin-notes".into(),
+        artifact: "app".into(),
+        channel: "stable".into(),
+        sequence: 1,
+        version: version.into(),
+        rollout_percent: 100,
+        required: false,
+        notes: None,
+        targets: vec![target],
+    };
+    let at = w.root.join(".release");
+    fs::create_dir_all(&at).unwrap();
+    fs::write(at.join("latest.json"), build_and_sign_manifest(&input, Some(maker)).unwrap()).unwrap();
+    fs::write(at.join(if cfg!(windows) { "update.exe" } else { "update" }), file).unwrap();
+    let public = rune_update::packaging::manifest::Ed25519Keypair::from_secret(rune_update::zeroize::Zeroizing::new(MAKER)).public_key;
+    let updates = &mut w.rt.state.updates;
+    (updates.copy, updates.signer, updates.net) = (Some(copy), Some(public), std::sync::Arc::new(update::Folder(at.clone())));
+    at
+}
+
+fn signer(w: &Window) -> [u8; 32] {
+    w.rt.state.updates.signer.unwrap()
+}
+
+/// Waits for what is done in the background.
+fn done(w: &mut Window) {
+    for _ in 0..500 {
+        std::thread::sleep(Duration::from_millis(4));
+        w.key(Key::Command('0'), CTRL);
+        if !matches!(w.rt.state.updates.stage, update::Stage::Looking | update::Stage::Loading(_) | update::Stage::Installing) {
+            return w.settle();
+        }
+    }
+    panic!("still {:?}", w.rt.state.updates.stage);
+}
+
+fn shows(w: &Window, words: &str) -> bool {
+    w.rt.elements().iter().any(|e| e.text.as_deref() == Some(words))
+}
+
+/// What the button for the update says, when it is there.
+fn offered(w: &Window) -> Option<String> {
+    w.rt.elements().iter().find(|e| e.key.as_deref() == Some("update")).map(|e| e.label.clone().unwrap_or_default())
+}
+
+#[test]
+fn a_newer_version_is_offered_but_not_while_writing() {
+    let mut w = Window::today("update-offer", "Note\n\nwords");
+    release(&mut w, "99.1.0", update::Copy::Package, b"new", &MAKER);
+    let before = w.rect("minimize");
+    assert_eq!(offered(&w), None);
+    w.rt.state.start(std::sync::Arc::new(|| ()));
+    done(&mut w);
+    assert_eq!(offered(&w).as_deref(), Some("Update to version 99.1.0"));
+    assert_eq!(w.rect("minimize"), before);
+    let at = w.rect("update");
+    for stage in [update::Stage::Loading(40), update::Stage::Installing, update::Stage::Failed("no".into())] {
+        w.rt.state.updates.stage = stage;
+        w.key(Key::Command('0'), CTRL);
+        assert_eq!(w.rect("update"), at);
+    }
+    w.browse();
+    assert_eq!(w.rect("update"), [at[0], w.rect("minimize")[1], at[2], at[3]]);
+    w.go("Note.md");
+    w.settle();
+    assert_eq!((w.rt.state.screen(), offered(&w)), (Screen::Page, None));
+}
+
+#[test]
+fn this_version_and_older_ones_are_not_offered() {
+    for version in [env!("CARGO_PKG_VERSION"), "0.0.1"] {
+        let mut w = Window::today("update-old", "Note");
+        release(&mut w, version, update::Copy::Package, b"new", &MAKER);
+        w.rt.state.updates.look(true, None);
+        done(&mut w);
+        assert_eq!((w.rt.state.updates.version(), &w.rt.state.updates.stage), (None, &update::Stage::Newest));
+    }
+}
+
+#[test]
+fn a_release_signed_by_someone_else_is_refused() {
+    let mut w = Window::today("update-forged", "Note");
+    let at = release(&mut w, "99.1.0", update::Copy::Package, b"new", &[8; 32]);
+    w.rt.state.updates.look(true, None);
+    done(&mut w);
+    assert!(matches!(w.rt.state.updates.stage, update::Stage::Failed(_)));
+    assert_eq!(w.rt.state.updates.version(), None);
+    let own = w.root.join(".own");
+    assert!(update::checked(&at, &own, signer(&w)).is_err());
+    assert!(!own.join("penguin-notes.deb").exists());
+}
+
+#[test]
+fn the_administrator_takes_only_the_file_that_was_signed() {
+    let mut w = Window::today("update-admin", "Note");
+    let at = release(&mut w, "99.1.0", update::Copy::Package, b"new", &MAKER);
+    let own = w.root.join(".own");
+    let file = update::checked(&at, &own, signer(&w)).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+    fs::remove_file(&file).unwrap();
+    // As long as the true one.
+    fs::write(at.join(if cfg!(windows) { "update.exe" } else { "update" }), b"bad").unwrap();
+    assert!(update::checked(&at, &own, signer(&w)).is_err());
+    assert!(!file.exists());
+    release(&mut w, "0.0.1", update::Copy::Package, b"new", &MAKER);
+    assert!(update::checked(&at, &own, signer(&w)).is_err());
+}
+
+#[test]
+fn a_failed_look_is_told_only_to_who_asked() {
+    let mut w = Window::today("update-offline", "Note");
+    let at = release(&mut w, "99.1.0", update::Copy::Package, b"new", &MAKER);
+    fs::remove_dir_all(at).unwrap();
+    w.rt.state.start(std::sync::Arc::new(|| ()));
+    done(&mut w);
+    assert_eq!(w.rt.state.updates.stage, update::Stage::Quiet);
+    w.key(Key::Command(','), CTRL);
+    w.settle();
+    w.press("look");
+    done(&mut w);
+    assert!(shows(&w, "Could not look for updates"));
+}
+
+#[test]
+fn updates_are_not_looked_for_once_turned_off() {
+    let mut w = Window::today("update-off", "Note");
+    release(&mut w, "99.1.0", update::Copy::Package, b"new", &MAKER);
+    w.key(Key::Command(','), CTRL);
+    w.settle();
+    w.press("updates");
+    assert!(!w.rt.state.config.updates());
+    w.rt.state.start(std::sync::Arc::new(|| ()));
+    assert_eq!(w.rt.state.updates.stage, update::Stage::Quiet);
+}
+
+/// The archive for Linux, with a program that says it was started.
+#[cfg(target_os = "linux")]
+fn archive(root: &Path, said: &str) -> Vec<u8> {
+    use std::os::unix::fs::PermissionsExt;
+    let top = root.join(".archive/penguin-notes-99.1.0");
+    fs::create_dir_all(top.join("bin")).unwrap();
+    fs::create_dir_all(top.join("share/doc/penguin-notes")).unwrap();
+    let program = top.join("bin/penguin-notes");
+    fs::write(&program, format!("#!/bin/sh\necho {said} > \"$(dirname \"$0\")/started\"\n")).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(top.join("share/doc/penguin-notes/copyright"), said).unwrap();
+    let file = root.join(".archive/file.tar.gz");
+    assert!(
+        std::process::Command::new("tar").arg("-czf").arg(&file).arg("-C").arg(top.parent().unwrap()).arg("penguin-notes-99.1.0").status().unwrap().success()
+    );
+    fs::read(file).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_update_saves_the_note_replaces_the_program_and_opens_it() {
+    let mut w = Window::today("update-archive", "Note");
+    let prefix = w.root.join(".local");
+    fs::create_dir_all(prefix.join("bin")).unwrap();
+    fs::write(prefix.join("bin/penguin-notes"), "old").unwrap();
+    fs::write(prefix.join("bin/another"), "kept").unwrap();
+    let file = archive(&w.root, "new");
+    release(&mut w, "99.1.0", update::Copy::Archive(prefix.clone()), &file, &MAKER);
+    w.rt.state.updates.look(false, None);
+    done(&mut w);
+    // The last words were written just before.
+    w.press("keep");
+    w.settle();
+    w.kind(" more");
+    assert_eq!(w.file(), "Note");
+    w.rt.state.updates.install(None);
+    done(&mut w);
+    assert_eq!(w.file(), "Note more");
+    let read = |name: &str| fs::read_to_string(prefix.join(name)).unwrap_or_default();
+    assert!(read("bin/penguin-notes").starts_with("#!/bin/sh"));
+    assert_eq!((read("bin/another"), read("share/doc/penguin-notes/copyright")), ("kept".into(), "new".into()));
+    assert!(!prefix.join(".penguin-notes-update").exists());
+    for _ in 0..200 {
+        if read("bin/started") == "new\n" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the new version was not started");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_damaged_download_leaves_the_program_alone() {
+    let mut w = Window::today("update-damaged", "Note");
+    let prefix = w.root.join(".local");
+    fs::create_dir_all(prefix.join("bin")).unwrap();
+    fs::write(prefix.join("bin/penguin-notes"), "old").unwrap();
+    let at = release(&mut w, "99.1.0", update::Copy::Archive(prefix.clone()), b"file", &MAKER);
+    fs::write(at.join("update"), b"else").unwrap();
+    w.rt.state.updates.look(false, None);
+    done(&mut w);
+    w.press("update");
+    done(&mut w);
+    assert_eq!(offered(&w).as_deref(), Some("The update did not work. Try again"));
+    assert_eq!(fs::read_to_string(prefix.join("bin/penguin-notes")).unwrap(), "old");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_app_on_a_disk_image_takes_the_place_of_the_old_one() {
+    let root = std::env::temp_dir().join(format!("penguin-swap-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (disk, bundle) = (root.join("disk"), root.join("Applications/Penguin Notes.app"));
+    fs::create_dir_all(disk.join("Penguin Notes.app/Contents")).unwrap();
+    fs::write(disk.join("Penguin Notes.app/Contents/version"), "new").unwrap();
+    fs::create_dir_all(bundle.join("Contents")).unwrap();
+    fs::write(bundle.join("Contents/version"), "old").unwrap();
+    let image = root.join("update.dmg");
+    let made = std::process::Command::new("/usr/bin/hdiutil").args(["create", "-quiet", "-srcfolder"]).arg(&disk).arg(&image).status();
+    assert!(made.unwrap().success());
+    update::swap(&image, &bundle).unwrap();
+    assert_eq!(fs::read_to_string(bundle.join("Contents/version")).unwrap(), "new");
+    fs::write(&image, "not an image").unwrap();
+    assert!(update::swap(&image, &bundle).is_err());
+    assert_eq!(fs::read_to_string(bundle.join("Contents/version")).unwrap(), "new");
+    assert_eq!(fs::read_dir(root.join("Applications")).unwrap().count(), 1);
+    fs::remove_dir_all(&root).unwrap();
+}

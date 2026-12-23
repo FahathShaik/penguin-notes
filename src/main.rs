@@ -17,6 +17,7 @@ mod tests;
 mod theme;
 mod today;
 mod tools;
+mod update;
 
 use penguin_core::config::{Config, TEXT_SIZES};
 use rune::dirs::AppDirs;
@@ -328,6 +329,14 @@ fn app(settings: PathBuf, root: Option<PathBuf>) -> App<State> {
 fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
         println!("Penguin Notes {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == update::INSTALL) {
+        let folder = std::env::args_os().nth(2).unwrap_or_default();
+        if let Err(e) = update::install_package(folder.as_ref()) {
+            eprintln!("The update was not installed: {e}");
+            std::process::exit(1);
+        }
         return;
     }
     // Screenshots are taken beside an open window.

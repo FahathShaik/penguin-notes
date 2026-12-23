@@ -20,8 +20,12 @@ publish = false
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18", features = ["native-file-dialog"] }
 rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18", default-features = false, features = ["in-app", "net", "ed25519"] }
 penguin-core = { path = "core" }
 jiff = "1.1.1"
+
+[dev-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18", default-features = false, features = ["manifest-sign"] }
 
 # Its build script runs on Windows only.
 [target.'cfg(windows)'.build-dependencies]

@@ -95,6 +95,15 @@ impl Config {
         self.state.insert("accent".into(), json!(name));
     }
 
+    /// Whether to look for newer versions of the app.
+    pub fn updates(&self) -> bool {
+        self.state.get("updates").and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    pub fn set_updates(&mut self, on: bool) {
+        self.state.insert("updates".into(), json!(on));
+    }
+
     /// The size of everything in the window, in percent of what the desktop asks for.
     pub fn text_size(&self) -> i64 {
         self.state.get("text_size").and_then(Value::as_i64).map_or(100, |n| n.clamp(TEXT_SIZES.0, TEXT_SIZES.1))

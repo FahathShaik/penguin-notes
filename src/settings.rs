@@ -2,7 +2,7 @@
 
 use crate::state::State;
 use crate::theme::{self, ACCENTS, Theme, style};
-use crate::{from_left, icon_button};
+use crate::{from_left, icon_button, update};
 use rune::tok::motion;
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ fn setting(t: &Theme, label: String, control: El) -> El {
     row().w_full().h(44.0).gap(12.0).items_center().child(from_left(text(label).font(style(14.0, 400.0, 20.0)).color(t.ink)).grow(1.0)).child(control)
 }
 
-fn button(t: &Theme, key: String, label: &'static str) -> El {
+pub fn button(t: &Theme, key: String, label: &'static str) -> El {
     row()
         .key(key)
         .role("button")
@@ -184,6 +184,42 @@ fn folders(s: &State, t: &Theme) -> Vec<El> {
     rows
 }
 
+/// Whether to look for updates.
+fn switch(s: &State, t: &Theme) -> El {
+    const KNOB: f32 = 20.0;
+    let on = s.config.updates();
+    let (track, knob, at) = if on { (t.edge, t.check, 18.0) } else { (t.track, t.raised, 2.0) };
+    let knob = el().key("knob").size(KNOB, KNOB).absolute(at, 2.0).radius(KNOB / 2.0).fill(knob).shadow(1.0, 3.0, t.shade);
+    el().key("updates")
+        .role("switch")
+        .label("Look for updates every day")
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .size(40.0, KNOB + 4.0)
+        .radius(KNOB / 2.0 + 2.0)
+        .fill(track)
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .child(knob)
+        .on_press(move |s: &mut State| {
+            s.config.set_updates(!on);
+            s.keep_settings();
+            s.look_for_updates();
+        })
+}
+
+/// The version, and newer ones where this copy of the app can have them.
+fn about(s: &State, t: &Theme) -> Vec<El> {
+    let (words, more) = update::status(s);
+    if !s.updates.able() {
+        return vec![setting(t, words, el())];
+    }
+    let version = setting(t, words, update::control(s, t));
+    let version = if let Some(more) = more { version.help(more) } else { version };
+    vec![version, setting(t, "Look for updates every day".into(), switch(s, t))]
+}
+
 pub fn view(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> El {
     let looks = vec![
         setting(t, "Theme".into(), themes(s, t)),
@@ -199,12 +235,17 @@ pub fn view(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> El {
         .child(el().w(30.0))
         .child(row().grow(1.0).center().child(text("Settings").font(style(14.0, 600.0, 20.0)).color(t.ink)))
         .child(close);
-    let body = col()
-        .key("settings-body")
-        .w_full()
-        .max_h((window.1 - 96.0).max(200.0))
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().px(24.0).pt(4.0).pb(24.0).gap(24.0).child(section(t, "Appearance", looks)).child(section(t, "Workspaces", folders(s, t))));
+    let body = col().key("settings-body").w_full().max_h((window.1 - 96.0).max(200.0)).scroll(ScrollSpec { stick_bottom: false }).child(
+        col()
+            .w_full()
+            .px(24.0)
+            .pt(4.0)
+            .pb(24.0)
+            .gap(24.0)
+            .child(section(t, "Appearance", looks))
+            .child(section(t, "Workspaces", folders(s, t)))
+            .child(section(t, "About", about(s, t))),
+    );
     col()
         .key("dialog")
         .role("dialog")
