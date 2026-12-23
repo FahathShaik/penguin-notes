@@ -188,6 +188,35 @@ fn checkboxes_far_down_a_long_note_appear_and_work() {
 }
 
 #[test]
+fn every_task_typed_at_the_end_of_a_note_gets_its_checkbox() {
+    let mut w = Window::open("grow", "Test\n- [ ] Apple");
+    w.caret(16);
+    for word in ["Ball", "Cat", "Dog", "Elephant", "Fish", "Gun", "Hut", "Ice", "Jack"] {
+        w.key(Key::Enter, Mods::NONE);
+        let at = w.text().rfind("- [ ]").unwrap();
+        assert!(w.rt.presented(&format!("task-{at}")).is_some(), "no box beside the line for {word}");
+        w.kind(word);
+        w.settle();
+        assert!(w.rt.presented(&format!("task-{at}")).is_some(), "no box beside {word}");
+    }
+}
+
+#[test]
+fn checkboxes_on_screen_stay_when_the_rest_of_a_long_note_is_deleted() {
+    let text = format!("# T\n{}", "- [ ] item\nsome words\n".repeat(1500));
+    let mut w = Window::open("cut", &text);
+    w.caret(0);
+    w.key(Key::Home, CTRL);
+    w.settle();
+    w.rt.state.doc.as_mut().unwrap().edit.set_selection(4 + 22 * 5, text.len());
+    w.key(Key::Backspace, Mods::NONE);
+    assert_eq!(w.text().matches("- [ ]").count(), 5);
+    for i in 0..5 {
+        assert!(w.rt.presented(&format!("task-{}", 4 + 22 * i)).is_some(), "box {i}");
+    }
+}
+
+#[test]
 fn a_note_is_whole_in_the_first_frame_after_switching_to_it() {
     let long = format!("# Long\n\n{}", "- [ ] item\nwords\n".repeat(60));
     let mut w = Window::open("switching", "# T\n\n- [x] one\n  - [x] nested\n- [ ] two");
