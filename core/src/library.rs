@@ -4,13 +4,12 @@
 //! folders they came from, `history/` earlier versions, `images/` pictures, `pins.json` pins,
 //! `today.json` the tasks chosen for today.
 
-use crate::disk::{File, Saved, atomic_write, to_editor, unique};
+use crate::disk::{File, Saved, atomic_write, real, to_editor, unique};
 use crate::{find, images, md};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -67,20 +66,33 @@ pub struct Found<'a> {
 /// The most letters of a found line, and the most of them before the first word found.
 const LINE: (usize, usize) = (200, 32);
 
+/// What Windows has no file names with.
+const FORBIDDEN: [char; 8] = ['<', '>', ':', '"', '\\', '|', '?', '*'];
+
 /// The name of a path's own folder among histories and backups.
 pub fn id(path: &Path) -> String {
-    Sha256::digest(path.as_os_str().as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect()
+    // Windows takes both slashes in a path, but the name must not depend on which was used.
+    let path: PathBuf = path.components().collect();
+    Sha256::digest(path.as_os_str().as_encoded_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn is_note(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
+/// Whether Windows cannot have a file or folder of this name.
+fn windows_refuses(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let numbered = |s: &str| stem.strip_prefix(s).is_some_and(|n| n.len() == 1 && n != "0" && n.bytes().all(|b| b.is_ascii_digit()));
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT");
+    device || name.contains(FORBIDDEN) || name.ends_with(['.', ' '])
+}
+
 /// The folder the user means by `words`, `/`-separated. `None` when it cannot be one of the
 /// library's: hidden, or outside it.
 pub fn folder_name(words: &str) -> Option<String> {
     let parts: Vec<&str> = words.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
-    let fits = |p: &&str| !p.starts_with('.') && p.len() <= 200 && !p.contains(char::is_control);
+    let fits = |p: &&str| !p.starts_with('.') && p.len() <= 200 && !p.contains(char::is_control) && !(cfg!(windows) && windows_refuses(p));
     (!parts.is_empty() && parts.iter().all(fits)).then(|| parts.join("/"))
 }
 
@@ -100,14 +112,20 @@ fn found_line(text: &str, small: &str, words: &[String]) -> String {
 
 /// A file name for a note called `title`.
 pub fn file_name(title: &str) -> String {
-    let safe: String = title.chars().map(|c| if c == '/' || c.is_control() { '-' } else { c }).collect();
+    name_on(title, cfg!(windows))
+}
+
+fn name_on(title: &str, windows: bool) -> String {
+    let unfit = |c: char| c == '/' || c.is_control() || (windows && FORBIDDEN.contains(&c));
+    let safe: String = title.chars().map(|c| if unfit(c) { '-' } else { c }).collect();
     let edge = [' ', '.'];
     let mut stem: &str = &safe.trim_matches(edge).chars().take(55).collect::<String>();
     stem = stem.trim_end_matches(edge);
     while stem.len() >= 3 && stem.is_char_boundary(stem.len() - 3) && stem[stem.len() - 3..].eq_ignore_ascii_case(".md") {
         stem = stem[..stem.len() - 3].trim_end_matches(edge);
     }
-    format!("{}.md", if stem.is_empty() { "New Note" } else { stem })
+    let device = if windows && windows_refuses(stem) { "_" } else { "" };
+    format!("{device}{}.md", if stem.is_empty() { "New Note" } else { stem })
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -116,13 +134,13 @@ fn invalid(message: &str) -> io::Error {
 
 impl Library {
     pub fn open(root: &Path) -> io::Result<Library> {
-        let mut lib = Library { root: root.canonicalize()?, ..Library::default() };
+        let mut lib = Library { root: real(root)?, ..Library::default() };
         lib.refresh()?;
         Ok(lib)
     }
 
     fn trash_root(&self) -> PathBuf {
-        self.root.join(TRASH)
+        self.at(TRASH)
     }
 
     /// Reads what changed on disk. Returns whether anything did. When the library itself cannot
@@ -220,6 +238,13 @@ impl Library {
         self.notes.iter().find(|n| n.path == path)
     }
 
+    /// The path of what is called `name` in the library, `/`-separated, with this system's slashes.
+    pub fn at(&self, name: &str) -> PathBuf {
+        let mut path = self.root.clone();
+        path.extend(name.split('/').filter(|part| !part.is_empty()));
+        path
+    }
+
     /// A note's name within the library, `/`-separated.
     pub fn key(&self, path: &Path) -> String {
         relative(path, &self.root)
@@ -242,7 +267,7 @@ impl Library {
 
     /// Fails when `folder` is missing or leads outside the library through a link.
     fn check_folder(&self, folder: &Path) -> io::Result<()> {
-        if folder.canonicalize()?.starts_with(&self.root) { Ok(()) } else { Err(invalid("that folder is outside the library")) }
+        if real(folder)?.starts_with(&self.root) { Ok(()) } else { Err(invalid("that folder is outside the library")) }
     }
 
     /// Creates `folder` and those above it, never through a link out of the library.
@@ -255,7 +280,7 @@ impl Library {
 
     /// Lists an empty note in `folder`. It reaches the disk with its first text.
     pub fn create(&mut self, folder: &str) -> io::Result<File> {
-        let dir = self.root.join(folder);
+        let dir = self.at(folder);
         self.check_folder(&dir)?;
         let path = unique(dir.join("New Note.md"));
         let mut note = self.note(path.clone(), "", SystemTime::now(), 0);
@@ -302,7 +327,7 @@ impl Library {
     }
 
     fn history(&self, note: &Path) -> PathBuf {
-        self.root.join(".penguin/history").join(id(note.strip_prefix(&self.root).unwrap_or(note)))
+        self.at(".penguin/history").join(id(note.strip_prefix(&self.root).unwrap_or(note)))
     }
 
     /// Earlier versions of a note, newest first.
@@ -507,7 +532,7 @@ impl Library {
         if !folder.is_empty() && folder_name(folder).as_deref() != Some(folder) {
             return Err(invalid("a folder cannot have that name"));
         }
-        let to = self.root.join(folder).join(note.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+        let to = self.at(folder).join(note.file_name().ok_or(io::ErrorKind::InvalidInput)?);
         if to == note {
             return Ok(to);
         }
@@ -524,7 +549,7 @@ impl Library {
     /// Makes an empty folder. Fails when there is one of that name, whatever its capitals.
     pub fn create_folder(&mut self, folder: &str) -> io::Result<()> {
         self.check_new(folder, None)?;
-        self.make_folder(&self.root.join(folder))?;
+        self.make_folder(&self.at(folder))?;
         self.list_folders(Some(Path::new(folder)));
         Ok(())
     }
@@ -535,8 +560,7 @@ impl Library {
         }
         let taken = self.folders.iter().any(|f| Some(f.as_str()) != old && f.to_lowercase() == folder.to_lowercase());
         // It may be a file, or a folder not listed.
-        if taken || (old != Some(folder) && self.root.join(folder).symlink_metadata().is_ok() && old.is_none_or(|o| o.to_lowercase() != folder.to_lowercase()))
-        {
+        if taken || (old != Some(folder) && self.at(folder).symlink_metadata().is_ok() && old.is_none_or(|o| o.to_lowercase() != folder.to_lowercase())) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "there is already one of that name"));
         }
         Ok(())
@@ -554,7 +578,7 @@ impl Library {
         if new == folder {
             return Ok((new, Vec::new()));
         }
-        let (from, to) = (self.root.join(folder), self.root.join(&new));
+        let (from, to) = (self.at(folder), self.at(&new));
         self.check_folder(&from)?;
         fs::rename(&from, &to)?;
         // The folder has moved whatever happens to what is kept about its notes.
@@ -585,7 +609,7 @@ impl Library {
         if folder_name(folder).as_deref() != Some(folder) {
             return Err(invalid("not a folder of this library"));
         }
-        let dir = self.root.join(folder);
+        let dir = self.at(folder);
         self.check_folder(&dir)?;
         let notes: Vec<PathBuf> =
             self.notes.iter().filter(|n| !n.deleted && !n.unsaved && Self::is_within(&n.folder, folder)).map(|n| n.path.clone()).collect();
@@ -595,7 +619,7 @@ impl Library {
             let mut inside: Vec<&String> = self.folders.iter().filter(|f| Self::is_within(f, folder)).collect();
             inside.sort_by_key(|f| std::cmp::Reverse(f.len()));
             for f in inside {
-                let _ = fs::remove_dir(self.root.join(f));
+                let _ = fs::remove_dir(self.at(f));
             }
         }
         self.refresh()?;
@@ -688,6 +712,7 @@ fn relative(path: &Path, base: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::link;
 
     struct Temp(PathBuf);
 
@@ -711,6 +736,14 @@ mod tests {
 
     fn read(root: &Temp, path: &str) -> String {
         fs::read_to_string(root.0.join(path)).unwrap()
+    }
+
+    #[test]
+    fn a_path_has_one_history_however_it_is_written() {
+        let (_root, lib) = library("one-history", &[("Work/In/a.md", "a")]);
+        assert_eq!(lib.at("Work/In/a.md"), lib.notes[0].path);
+        assert_eq!(id(Path::new("Work/In/a.md")), id(&["Work", "In", "a.md"].iter().collect::<PathBuf>()));
+        assert_eq!((lib.at(""), id(Path::new("Work//a.md"))), (lib.root.clone(), id(Path::new("Work/a.md"))));
     }
 
     #[test]
@@ -759,7 +792,7 @@ mod tests {
         let (root, _) =
             library("scan", &[(".penguin/trash/Old/gone.md", "gone"), ("Work/Trips/Lisbon.md", "# Lisbon\n#travel\n- [ ] maps"), ("image.png", "x")]);
         fs::write(root.0.join("bad.md"), [0xff, 0xfe, 0x00]).unwrap();
-        std::os::unix::fs::symlink(root.0.join("Work"), root.0.join("Loop")).unwrap();
+        link(&root.0.join("Work"), &root.0.join("Loop"));
         let lib = Library::open(&root.0).unwrap();
         let live: Vec<&Note> = lib.notes.iter().filter(|n| !n.deleted).collect();
         assert_eq!(live.len(), 1);
@@ -772,7 +805,9 @@ mod tests {
 
     #[test]
     fn histories_are_found_where_the_gtk_app_keeps_them() {
-        assert_eq!(id(Path::new("Work/Trip.md")), "79d845e156c530f11ae813e8");
+        // It took the path with the system's own slashes.
+        let name = if cfg!(windows) { "e965a316c30aa2b2eee693fd" } else { "79d845e156c530f11ae813e8" };
+        assert_eq!(id(Path::new("Work/Trip.md")), name);
     }
 
     #[test]
@@ -810,6 +845,17 @@ mod tests {
         ] {
             assert_eq!(file_name(title), name);
         }
+    }
+
+    #[test]
+    fn names_windows_cannot_have_are_changed_there_and_kept_elsewhere() {
+        for (title, there) in [("Why? a:b", "Why- a-b.md"), ("con", "_con.md"), ("COM1.x", "_COM1.x.md"), ("Console", "Console.md"), ("é", "é.md")] {
+            assert_eq!((name_on(title, true), name_on(title, false)), (there.into(), format!("{title}.md")));
+        }
+        for bad in ["C:", "a\\b", "..", "nul", "Work ", "lpt9.txt"] {
+            assert!(windows_refuses(bad), "{bad}");
+        }
+        assert!(!windows_refuses("Work 2026"));
     }
 
     #[test]
@@ -1028,8 +1074,8 @@ mod tests {
         let outside = root.0.with_extension("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::create_dir_all(root.0.join(".penguin")).unwrap();
-        std::os::unix::fs::symlink(&outside, root.0.join(".penguin/trash")).unwrap();
-        std::os::unix::fs::symlink(&outside, root.0.join("Out")).unwrap();
+        link(&outside, &root.0.join(".penguin/trash"));
+        link(&outside, &root.0.join("Out"));
         assert!(lib.trash(&lib.root.join("Work/a.md")).is_err());
         assert!(lib.create("Out").is_err());
         assert_eq!((read(&root, "Work/a.md").as_str(), fs::read_dir(&outside).unwrap().count()), ("a", 0));

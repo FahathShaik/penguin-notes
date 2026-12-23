@@ -158,7 +158,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     let mut actions = Vec::new();
     // A label, more words that find it, and its keys.
     let mut action =
-        |go, label: &str, more: &'static str, keys: &str| actions.push((Item { go, label: label.into(), line: String::new(), hint: keys.into() }, more));
+        |go, label: &str, more: &'static str, keys: &str| actions.push((Item { go, label: label.into(), line: String::new(), hint: crate::keyed(keys) }, more));
     if s.screen() != Screen::Today {
         action(Go::Today, "Today", "home start", "");
     }
@@ -173,7 +173,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
         action(Go::Pin, if s.library.is_pinned(&doc.file.path) { "Unpin" } else { "Pin to the top" }, "favourite star keep", "");
         action(Go::Move, "Move to a folder", "organise put", "");
         action(Go::Duplicate, "Duplicate", "copy", "");
-        action(Go::ShowInFiles, "Show in Files", "reveal open folder path", "");
+        action(Go::ShowInFiles, crate::SHOW, "reveal open folder path", "");
         action(Go::History, "Version history", "earlier versions restore undo", "");
         action(Go::Trash, "Delete note", "remove trash bin", "");
     }
@@ -375,7 +375,7 @@ fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn keys(t: &Theme, words: &'static str) -> El {
-    row().h(22.0).px(7.0).center().radius(6.0).border(1.0, t.line).child(text(words).font(style(11.5, 500.0, 16.0)).color(t.faint))
+    row().h(22.0).px(7.0).center().radius(6.0).border(1.0, t.line).child(text(crate::keyed(words)).font(style(11.5, 500.0, 16.0)).color(t.faint))
 }
 
 /// What is written in the line, open or closed.

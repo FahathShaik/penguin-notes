@@ -75,6 +75,26 @@ pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
     result
 }
 
+/// `path` as it is on disk, without links in it. Windows puts `\\?\` before such a path, which
+/// other programs and people cannot use, so it is left out where the path means the same.
+pub fn real(path: &Path) -> io::Result<PathBuf> {
+    let path = path.canonicalize()?;
+    #[cfg(windows)]
+    if let Some(plain) = path.to_str().and_then(|p| p.strip_prefix(r"\\?\")).filter(|p| p.as_bytes().get(1) == Some(&b':') && p.len() < 240) {
+        return Ok(plain.into());
+    }
+    Ok(path)
+}
+
+/// Makes `path` a link to `to`.
+#[cfg(test)]
+pub fn link(to: &Path, path: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, path).unwrap();
+    #[cfg(windows)]
+    if to.is_dir() { std::os::windows::fs::symlink_dir(to, path) } else { std::os::windows::fs::symlink_file(to, path) }.unwrap();
+}
+
 /// `path`, or `path` with the first free number after its stem.
 pub fn unique(path: PathBuf) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -245,7 +265,7 @@ mod tests {
         let mut file = File::open(&path).unwrap();
         let other = path.with_file_name("Other.md");
         fs::rename(&path, &other).unwrap();
-        std::os::unix::fs::symlink(&other, &path).unwrap();
+        link(&other, &path);
         assert!(matches!(file.save("edited\n", |_| {}).unwrap(), Saved::Copy(_)));
         assert_eq!(fs::read_to_string(&other).unwrap(), "mine\n");
     }

@@ -268,7 +268,7 @@ fn here(s: &State, t: &Theme, high: f32, side: f32) -> El {
         .key("here")
         .role("button")
         .label("Add or format")
-        .help("Add or format (Ctrl+/)")
+        .help(crate::keyed("Add or format (Ctrl+/)"))
         .size(HERE.0, HERE.1)
         .center()
         .radius(7.0)
@@ -447,9 +447,12 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
             spans.push(Span::new(grid.range.start, grid.range.end).mono().size(14.0));
             fills.push(LineFill::new(grid.range.start, grid.range.end).bg(t.code).radius(10.0));
         } else {
-            // Hidden with the line break before it, so no empty line is left above the grid.
+            // The line above must end at a place of its own: were the line break before the table hidden,
+            // a pointer there would be at the table's end. The one after it goes, so no empty line is
+            // left under the grid, except where the note ends.
             let from = grid.range.start.saturating_sub(1);
-            hidden.push(from..grid.range.end);
+            let after = usize::from(grid.range.start > 0 && grid.range.end < source.len());
+            hidden.push(grid.range.start..grid.range.end + after);
             let chosen = edit.focused && a < grid.range.start && grid.range.end <= b;
             tables.push((from, table::view(s, t, source, grid, shown, chosen)));
         }

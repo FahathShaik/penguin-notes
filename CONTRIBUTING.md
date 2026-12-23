@@ -8,7 +8,7 @@ Use a temporary library for development. Never attach real notes or backups to a
 2. Fork Penguin Notes, clone your fork and create a branch with `git switch -c my-change`.
 3. Make your changes and run the relevant checks below.
 4. Push your branch to your fork and open a pull request against `FahathShaik/penguin-notes:main`. Link the issue and describe what you tested.
-5. Respond to review feedback on the same branch. GitHub requests a maintainer review when your pull request is ready. The Linux check must pass on an up-to-date branch and review conversations must be resolved before merging.
+5. Respond to review feedback on the same branch. GitHub requests a maintainer review when your pull request is ready. The checks must pass on an up-to-date branch and review conversations must be resolved before merging.
 
 ## Local checks
 
@@ -32,7 +32,7 @@ Only one Penguin Notes runs at a time, so close the installed app first. Keep ch
 
 - `core/` holds files, Markdown, search and settings. It does not know about windows.
 - `src/` holds the window, drawn with [Rune](https://github.com/anomalyco/rune). Only this part may use Rune's interface. Rune is young, so every Rune crate stays on the same pinned commit.
-- `packaging/` and `scripts/package.sh` make the release files.
+- `packaging/` and `scripts/package.sh` make the release files. The script builds those of the system it runs on. CI runs it on Linux, Windows and macOS, then opens the app on Windows and macOS and keeps a picture of it with the run.
 
 ## Performance check
 
@@ -51,8 +51,8 @@ To take a picture without opening a window, build with `--features tooling` and 
 
 Only repository admins can create, update or delete version tags. To prepare a release, set the version in `Cargo.toml` and the metainfo file, merge it, then push a matching `vMAJOR.MINOR.PATCH` tag on the tested commit from main. Merging a pull request alone does not create a release.
 
-CI runs the checks, builds the Debian package and the portable archive, installs the package and verifies the checksums. It then creates a draft GitHub release with both files, SHA256SUMS and generated release notes. An existing release is left unchanged.
+CI runs the checks, then builds and installs the packages for Linux, Windows and macOS. It then creates a draft GitHub release with them, SHA256SUMS and generated release notes. An existing release is left unchanged.
 
-Before publishing manually, review the draft, download all three files into one directory, run `sha256sum -c SHA256SUMS` there and test both packages with an empty folder.
+Before publishing manually, review the draft, download the files into one directory, run `sha256sum -c SHA256SUMS` there and test the packages with an empty folder.
 
 Use the bug, enhancement and documentation labels on pull requests to group the notes. Use skip-changelog for changes that should stay out of the release notes.

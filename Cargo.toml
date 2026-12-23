@@ -9,7 +9,7 @@ repository = "https://github.com/FahathShaik/penguin-notes"
 
 [package]
 name = "penguin-notes"
-description = "Local Markdown notes and tasks for Linux"
+description = "Local Markdown notes and tasks for Linux, Windows and macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,6 +22,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678
 rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18" }
 penguin-core = { path = "core" }
 jiff = "1.1.1"
+
+# Its build script runs on Windows only.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 # Headless screenshots and scripted input: `--snap`, `--script`, `--tree`.
 [features]

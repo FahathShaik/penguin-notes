@@ -3,6 +3,7 @@
 use jiff::ZonedDateTime;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
@@ -16,7 +17,11 @@ pub fn daily(root: &Path, folder: &Path) -> io::Result<PathBuf> {
 }
 
 fn backup(root: &Path, folder: &Path, day: &str) -> io::Result<PathBuf> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    let mut builder = fs::DirBuilder::new();
+    // Only the user may read the archives. On Windows the settings folder is theirs already.
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(folder)?;
     let target = folder.join(format!("{day}.zip"));
     if target.exists() {
         return Ok(target);
@@ -44,7 +49,10 @@ fn is_daily(path: &Path) -> bool {
 }
 
 fn write(root: &Path, skip: &Path, temp: &Path) -> io::Result<()> {
-    let file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(temp)?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options.write(true).create(true).truncate(true).open(temp)?;
     let mut zip = zip::ZipWriter::new(io::BufWriter::new(file));
     let options = SimpleFileOptions::default().compression_level(Some(2)).large_file(false);
     let mut pending = vec![root.to_owned()];
@@ -88,7 +96,7 @@ mod tests {
         {
             fs::write(root.join(file), file).unwrap();
         }
-        std::os::unix::fs::symlink(root.join("A.md"), root.join("Link.md")).unwrap();
+        crate::disk::link(&root.join("A.md"), &root.join("Link.md"));
         let out = root.join("backups");
         let path = backup(&root, &out, "2026-01-02").unwrap();
         let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
