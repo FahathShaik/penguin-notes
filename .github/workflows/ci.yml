@@ -5,9 +5,9 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     outputs:
-      release: ${{ steps.package.outputs.release }}
+      release: ${{ steps.release.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,43 +15,44 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 librsvg2-common xvfb xauth desktop-file-utils
-      - name: Run GTK and library tests
-        run: GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -v
-      - name: Select package version
-        id: package
-        env:
-          RELEASE: ${{ github.event_name == 'push' && github.event.created && !github.event.deleted && startsWith(github.ref, 'refs/tags/v') }}
-        run: |
-          version=0.0.0
-          if [[ "$RELEASE" == true ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-              echo "Expected a version tag like v1.2.3" >&2
-              exit 1
-            }
-            version=${GITHUB_REF_NAME#v}
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Check release packaging
-        env:
-          VERSION: ${{ steps.package.outputs.version }}
+          sudo apt-get install -y libfontconfig1 libvulkan1 libwayland-client0 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 desktop-file-utils appstream
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Check for warnings
+        run: cargo clippy --profile quick --workspace --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --profile quick --workspace --locked --no-fail-fast
+      - name: Build and check the packages
         run: |
           desktop-file-validate packaging/*.desktop
-          ./scripts/package.sh "$VERSION"
+          appstreamcli validate --no-net packaging/*.metainfo.xml
+          ./scripts/package.sh
           (cd dist && sha256sum -c SHA256SUMS)
-          dpkg-deb -x dist/*.deb "$RUNNER_TEMP/package"
-          xvfb-run -a "$RUNNER_TEMP/package/usr/bin/penguin-notes" --help
+          sudo apt-get install -y ./dist/*.deb
+          penguin-notes --version
+      - name: Match the version tag
+        id: release
+        if: github.event_name == 'push' && github.event.created && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          [[ "Penguin Notes ${GITHUB_REF_NAME#v}" == "$(penguin-notes --version)" ]] || {
+            echo "The tag $GITHUB_REF_NAME does not match the version in Cargo.toml" >&2
+            exit 1
+          }
+          echo "release=true" >> "$GITHUB_OUTPUT"
       - name: Save tested release files
-        if: steps.package.outputs.release == 'true'
+        if: steps.release.outputs.release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-files
           if-no-files-found: error
-          path: |
-            dist/penguin-notes-${{ steps.package.outputs.version }}.tar.gz
-            dist/penguin-notes_${{ steps.package.outputs.version }}_all.deb
-            dist/SHA256SUMS
+          path: dist/
 
   draft:
     needs: linux
@@ -73,7 +74,6 @@ jobs:
             echo "Existing release left unchanged"
             exit 0
           fi
-          version=${TAG#v}
           sha256sum -c SHA256SUMS
           gh release create "$TAG" --verify-tag --draft --generate-notes --title "Penguin Notes $TAG" \
-            "penguin-notes-$version.tar.gz" "penguin-notes_${version}_all.deb" SHA256SUMS
+            penguin-notes* SHA256SUMS
