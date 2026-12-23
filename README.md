@@ -25,7 +25,7 @@
   <a href="https://github.com/FahathShaik/penguin-notes/discussions">Discussions</a>
 </p>
 
-![The Today page with chosen tasks, later tasks and recent notes](docs/penguin-notes.png)
+https://github.com/user-attachments/assets/950edfe8-d364-48f8-a358-f83867fa943e
 
 ## Features
 
@@ -35,7 +35,10 @@
 - **Organise** with folders, tags, pins and separate workspaces.
 - **Keep it** without an account or a connection. Version history, daily backups and Recently Deleted are built in.
 
-![A trip plan with a checklist and a table, in the dark theme](docs/page-dark.png)
+<p align="center">
+  <img src="docs/penguin-notes.png" width="49%" alt="The Today page with chosen tasks, later tasks and recent notes">
+  <img src="docs/page-dark.png" width="49%" alt="A trip plan with a checklist and a table, in the dark theme">
+</p>
 
 ## Install
 
@@ -78,7 +81,7 @@ The [user guide](docs/guide.md) covers [shortcuts](docs/guide.md#shortcuts), [ta
 
 ## Contribute
 
-Read the [contribution guide](https://github.com/FahathShaik/penguin-notes/blob/main/CONTRIBUTING.md) or pick a [good first issue](https://github.com/FahathShaik/penguin-notes/contribute). For security reports, follow the [security policy](https://github.com/FahathShaik/penguin-notes/blob/main/SECURITY.md).
+Read the [contribution guide](https://github.com/FahathShaik/penguin-notes/blob/main/CONTRIBUTING.md) or pick an [open issue](https://github.com/FahathShaik/penguin-notes/issues). For security reports, follow the [security policy](https://github.com/FahathShaik/penguin-notes/blob/main/SECURITY.md).
 
 [![Penguin Notes contributors](https://contrib.rocks/image?repo=FahathShaik/penguin-notes)](https://github.com/FahathShaik/penguin-notes/graphs/contributors)
 

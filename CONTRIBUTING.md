@@ -4,7 +4,7 @@ Use a temporary library for development. Never attach real notes or backups to a
 
 ## Your first pull request
 
-1. Browse [good first issues](https://github.com/FahathShaik/penguin-notes/contribute). Comment on an issue to coordinate with others.
+1. Browse the [open issues](https://github.com/FahathShaik/penguin-notes/issues). Comment on an issue to coordinate with others.
 2. Fork Penguin Notes, clone your fork and create a branch with `git switch -c my-change`.
 3. Make your changes and run the relevant checks below.
 4. Push your branch to your fork and open a pull request against `FahathShaik/penguin-notes:main`. Link the issue and describe what you tested.
