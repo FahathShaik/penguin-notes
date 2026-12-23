@@ -75,6 +75,14 @@ Backups are on the same computer and are not encrypted. Keep another copy on a s
 - Pins, tasks chosen for today, deleted notes, images and version history are in the hidden `.penguin` folder inside your notes folder. Copy it along with your notes.
 - Settings and daily backups are in a `penguin-notes` folder: in `~/.config` on Linux (or under `$XDG_CONFIG_HOME`), in `%APPDATA%` on Windows and in `~/Library/Application Support` on macOS.
 
+## Updates
+
+When a newer version is out, a download arrow appears beside the window's buttons on Today and over the list of notes. Press it to update: the app downloads the new version, puts it in place and opens again. Your open note is saved first. On Ubuntu and Debian you are asked for your password.
+
+The app looks when it opens and then once a day. In **Settings → About** you can look at once, see what is new, or turn the daily look off. The app asks GitHub for the newest version and sends nothing about your notes. It installs an update only if the maker of Penguin Notes signed it.
+
+The Windows `.zip`, and a copy in a folder you may not change, offer **Download** instead.
+
 ## Uninstalling
 
 Removing the app leaves your notes, settings and backups where they are.

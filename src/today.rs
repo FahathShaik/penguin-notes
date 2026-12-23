@@ -4,7 +4,7 @@
 use crate::list::Written;
 use crate::state::{Filter, State};
 use crate::theme::{self, Theme, style};
-use crate::{editor, icon_button, notice, palette, window_buttons};
+use crate::{editor, icon_button, notice, palette, update, window_buttons};
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
 use penguin_core::library::Note;
@@ -370,7 +370,15 @@ fn head(s: &State, t: &Theme, maximized: bool, pad: f32) -> El {
         .child(icon(&theme::PENGUIN, 26.0).ml(-1.0))
         .child(text("Penguin Notes").font(style(14.5, 650.0, 20.0).tracking(-0.1)).color(t.ink));
     // What is left between the name and the buttons is the notice's.
-    let bar = row().w_full().h(BAR).pr(8.0).gap(2.0).items_center().child(brand).child(row().w(0.0).grow(1.0).px(12.0).justify_end().child(notice(s, t)));
+    let bar = row()
+        .w_full()
+        .h(BAR)
+        .pr(8.0)
+        .gap(2.0)
+        .items_center()
+        .child(brand)
+        .child(row().w(0.0).grow(1.0).px(12.0).justify_end().child(notice(s, t)))
+        .children(update::offer(s, t));
     col()
         .key("bar")
         .w_full()

@@ -2,6 +2,7 @@
 
 use crate::editor;
 use crate::theme::ACCENTS;
+use crate::update::{self, Updates};
 use crate::{find, palette, table, today, tools};
 use jiff::ZonedDateTime;
 use penguin_core::config::Config;
@@ -160,6 +161,7 @@ pub struct State {
     waker: Option<Waker>,
     backed_up: Option<Instant>,
     failures: (Sender<String>, Receiver<String>),
+    pub updates: Updates,
 }
 
 impl State {
@@ -200,6 +202,7 @@ impl State {
             waker: None,
             backed_up: None,
             failures: channel(),
+            updates: Updates::new(config.join("update")),
         };
         if let Some(root) = root.map(Path::to_owned).or_else(|| s.config.library()) {
             s.open_library(&root);
@@ -210,9 +213,21 @@ impl State {
     /// Runs once the window exists: background work can now wake it.
     pub fn start(&mut self, waker: Waker) {
         self.waker = Some(waker);
+        self.look_for_updates();
         if self.has_library() {
             self.watch();
             self.back_up();
+        }
+    }
+
+    pub fn waker(&self) -> Option<Waker> {
+        self.waker.clone()
+    }
+
+    /// Looks for a newer version once a day, unless the user does not want that.
+    pub fn look_for_updates(&mut self) {
+        if self.waker.is_some() && self.config.updates() {
+            self.updates.look_daily(self.waker());
         }
     }
 
@@ -658,6 +673,7 @@ impl State {
             self.search();
         }
         self.back_up();
+        self.look_for_updates();
         true
     }
 
@@ -1144,6 +1160,7 @@ impl State {
         let now = Instant::now();
         let mut changed = false;
         changed |= self.place(tx);
+        changed |= update::poll(self, tx);
         if let Some(from) = self.moved.take() {
             table::enter(self, from, tx);
             changed |= self.cell.is_some();

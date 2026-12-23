@@ -26,3 +26,11 @@ Name: "{autoprograms}\Penguin Notes"; Filename: "{app}\penguin-notes.exe"
 
 [Run]
 Filename: "{app}\penguin-notes.exe"; Description: "Open Penguin Notes"; Flags: nowait postinstall skipifsilent
+; An update from inside the app opens the new version.
+Filename: "{app}\penguin-notes.exe"; Flags: nowait; Check: Reopen
+
+[Code]
+function Reopen: Boolean;
+begin
+  Result := ExpandConstant('{param:REOPEN|0}') = '1';
+end;
