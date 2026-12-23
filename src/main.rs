@@ -31,7 +31,7 @@ const MIN_SIZE: (f32, f32) = (680.0, 480.0);
 const NARROW: f32 = 760.0;
 const SEARCH: &str = "search";
 const APP_ID: &str = "io.github.fahathshaik.penguin-notes";
-/// The name of the settings folder, the same as before version 0.3.
+/// The name of the settings folder.
 const SETTINGS: &str = "penguin-notes";
 
 /// What the program that shows folders is called.
@@ -67,6 +67,11 @@ fn tool(t: &Theme, key: &'static str, label: &'static str) -> El {
         .radius(9.0)
         .cursor(Cursor::Pointer)
         .hover(t.hover)
+}
+
+/// A name cut off where its room ends. It starts at the left, beside its icon, in Arabic too.
+fn from_left(name: El) -> El {
+    row().min_w(0.0).child(name.truncate())
 }
 
 fn word_button(t: &Theme, key: &'static str, label: &'static str) -> El {
@@ -222,7 +227,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         } else {
             s.back(tx);
         }
-    } else if s.query.focused && s.menu.is_none() && key.key == Key::Enter {
+    } else if s.screen() == Screen::Browse && s.query.focused && s.menu.is_none() && key.key == Key::Enter {
         let first = s.shown().next().map(|(_, n)| n.path.clone());
         if let Some(path) = first {
             let query = s.query.text.clone();

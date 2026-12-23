@@ -20,7 +20,7 @@ fn image_path(text: &str) -> Option<usize> {
     if let Some(rest) = text[at..].strip_prefix(".penguin") {
         at = text.len() - rest.len() + seps(text.len() - rest.len());
     } else if at == 0 {
-        // The GTK app before version 0.3 wrote `../images/…` for a deleted note: right there, broken once restored.
+        // `../images/…` is right for a deleted note, and broken once it is restored.
         return None;
     }
     at += text[at..].strip_prefix("images")?.starts_with(['/', '\\']).then_some("images/".len())?;
@@ -70,7 +70,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_the_gtk_app_broke_by_restoring_is_repaired() {
+    fn a_link_broken_by_restoring_a_note_is_repaired() {
         let name = format!("{}.png", "a1".repeat(32));
         let fixed = rebase(&format!("![Image](../../images/{name})"), Path::new("/notes"), Path::new("/notes/Work"));
         assert_eq!(fixed, format!("![Image](../.penguin/images/{name})"));

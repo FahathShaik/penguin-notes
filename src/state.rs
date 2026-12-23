@@ -69,7 +69,10 @@ pub enum Dialog {
     /// Asks before removing all of them.
     Empty,
     History(Vec<Version>),
-    Settings,
+    /// With the text size it was opened at, which it keeps: its buttons stay under the pointer.
+    Settings {
+        size: i64,
+    },
     Folder(Box<Naming>),
     /// Asks before deleting a folder with this many notes.
     DropFolder {
@@ -466,6 +469,11 @@ impl State {
         let query = self.query.text.trim().to_owned();
         let found = || self.library.search(&query).into_iter().map(|f| (f.note.path.clone(), f.line)).collect();
         self.found = (!query.is_empty()).then(found);
+        // A note called after its day is found by that too.
+        if let Some(found) = &mut self.found {
+            let called = self.library.notes.iter().filter(|n| palette::named(&n.title, &query).is_some_and(|r| r < 2));
+            called.for_each(|n| _ = found.entry(n.path.clone()).or_default());
+        }
     }
 
     /// Shows the notes holding `query`, with it in the search box.
@@ -501,9 +509,18 @@ impl State {
             return;
         }
         let (caret, scroll) = self.config.position(path).unwrap_or((0, 0.0));
-        edit.set_caret(text.char_indices().nth(caret).map_or(text.len(), |(at, _)| at));
+        // One at the very start was never placed. What is typed must not go before the title.
+        let caret = if caret == 0 { self.end_of(&text) } else { text.char_indices().nth(caret).map_or(text.len(), |(at, _)| at) };
+        edit.set_caret(caret);
         let deleted = self.library.find(path).is_some_and(|n| n.deleted);
         self.show(Doc { file, edit, dirty: false, deleted, named: None }, scroll);
+    }
+
+    /// Where writing in `text` goes on: at its end, or after the last words over a table there,
+    /// whose cells would take the page down to it.
+    fn end_of(&self, text: &str) -> usize {
+        let parsed = self.cache.get(text);
+        parsed.tables.iter().rev().fold(text.len(), |end, g| if g.range.end == end { text[..g.range.start].trim_end().len() } else { end })
     }
 
     fn show(&mut self, doc: Doc, scroll: f32) {
@@ -511,7 +528,7 @@ impl State {
         self.slash = None;
         self.cell = None;
         self.find = None;
-        self.near = editor::Near::around(&doc.edit);
+        self.near = editor::Near::around(&doc.edit.text, scroll);
         self.scroll = scroll;
         self.scroll_to = Some(scroll);
         self.doc = Some(doc);
@@ -541,10 +558,10 @@ impl State {
         new
     }
 
-    /// Opens a note from the keyboard, which then writes in it.
+    /// Opens a note, where the next keys then write.
     pub fn open_to_write(&mut self, path: &Path, tx: &mut Tx) {
         self.open(path);
-        if self.doc.is_some() {
+        if self.doc.as_ref().is_some_and(|d| !d.deleted) {
             self.focus_page();
         }
         self.place(tx);
@@ -556,7 +573,7 @@ impl State {
         if self.doc.as_ref().is_none_or(|d| d.file.path != path) {
             return;
         }
-        let named = self.library.find(path).is_some_and(|n| palette::rank(&n.title, query).is_some());
+        let named = self.library.find(path).is_some_and(|n| palette::named(&n.title, query).is_some());
         if !named && find::go_to_found(self, query, tx) {
             // To the words, not to where the note was left.
             self.scroll_to = None;
@@ -741,7 +758,7 @@ impl State {
                 doc.edit.set_caret(doc.edit.text.len());
                 doc.edit.insert(md::gap(&doc.edit.text, false));
                 // To its end, not to where it was left.
-                self.near = editor::Near::around(&doc.edit);
+                self.near = editor::Near::around(&doc.edit.text, 1e7);
                 self.scroll_to = Some(1e7);
             }
         }
@@ -892,7 +909,7 @@ impl State {
             gone.map_err(|e| self.notice = Some(format!("Could not delete the note: {e}"))).ok()
         };
         if let Some(gone) = gone {
-            let title = self.library.find(&gone).map(|n| n.title.clone()).unwrap_or_default();
+            let title = self.library.find(&gone).map(|n| today::name_now(&n.title)).unwrap_or_default();
             self.after_removal();
             self.deleted(title, vec![gone], None);
         }
@@ -1027,7 +1044,7 @@ impl State {
 
     pub fn ask_purge(&mut self) {
         if let Some(path) = self.doc.as_ref().filter(|d| d.deleted).map(|d| d.file.path.clone()) {
-            let title = self.library.find(&path).map(|n| n.title.clone()).unwrap_or_default();
+            let title = self.library.find(&path).map(|n| today::name_now(&n.title)).unwrap_or_default();
             self.dialog = Some(Dialog::Purge { path, title });
         }
     }
@@ -1051,7 +1068,7 @@ impl State {
 
     pub fn show_settings(&mut self) {
         self.menu = None;
-        self.dialog = Some(Dialog::Settings);
+        self.dialog = Some(Dialog::Settings { size: self.config.text_size() });
     }
 
     pub fn show_history(&mut self) {
@@ -1097,6 +1114,7 @@ impl State {
     pub fn zoom_by(&mut self, percent: i64, tx: &mut Tx) {
         self.config.set_text_size(self.config.text_size() + percent);
         self.said = Some((self.config.text_size(), Instant::now() + SAID_FOR));
+        tx.instant();
         tx.wake_after(SAID_FOR);
         self.keep_settings();
     }

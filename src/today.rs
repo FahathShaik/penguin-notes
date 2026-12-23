@@ -51,6 +51,8 @@ pub struct Today {
     /// The last lines of the note to go on with.
     ending: Vec<String>,
     lately: Vec<PathBuf>,
+    /// Today's note is the only one.
+    lone: bool,
 }
 
 /// The name of today's note.
@@ -58,7 +60,7 @@ pub fn day() -> String {
     ZonedDateTime::now().date().to_string()
 }
 
-/// What to call a note here. One named after a day is called what that day is now.
+/// What to call a note. One named after a day is called what that day is now.
 pub fn name(title: &str, now: Date) -> String {
     let Some(day) = Some(title).filter(|t| t.len() == 10).and_then(|t| t.parse::<Date>().ok()) else { return title.to_owned() };
     let form = match now.duration_since(day).as_hours() / 24 {
@@ -69,6 +71,11 @@ pub fn name(title: &str, now: Date) -> String {
         _ => "%-d %B %Y",
     };
     day.strftime(form).to_string()
+}
+
+/// What the note with this title is called now.
+pub fn name_now(title: &str) -> String {
+    name(title, ZonedDateTime::now().date())
 }
 
 impl Today {
@@ -88,10 +95,14 @@ impl Today {
             }
         }
         let last = s.config.last_note().and_then(|key| notes.iter().find(|n| s.library.key(&n.path) == key));
-        let keep = last.or(notes.first()).map(|n| n.path.clone());
+        // Today's note has a tile of its own.
+        let day = s.library.root.join(format!("{}.md", day()));
+        let others = || notes.iter().filter(|n| n.path != day);
+        let keep = last.filter(|n| n.path != day).or(others().next()).map(|n| n.path.clone());
         let ending = keep.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|text| md::ending(&text, 3));
-        let lately = notes.iter().filter(|n| Some(&n.path) != keep.as_ref()).take(4).map(|n| n.path.clone());
-        Today { todo, more: later.saturating_sub(MOST), lately: lately.collect(), ending: ending.unwrap_or_default(), keep, ..Today::default() }
+        let lately = others().filter(|n| Some(&n.path) != keep.as_ref()).take(4).map(|n| n.path.clone());
+        let lone = keep.is_none() && !notes.is_empty();
+        Today { todo, more: later.saturating_sub(MOST), lately: lately.collect(), ending: ending.unwrap_or_default(), lone, keep, ..Today::default() }
     }
 
     /// Lists a task just written at the end of a note, for today.
@@ -128,10 +139,7 @@ fn link(key: String, name: String) -> El {
 }
 
 fn open(item: El, path: PathBuf) -> El {
-    item.on_press(move |s: &mut State, tx: &mut Tx| {
-        s.open(&path);
-        s.place(tx);
-    })
+    item.on_press(move |s: &mut State, tx: &mut Tx| s.open_to_write(&path, tx))
 }
 
 /// What of a task's row its words do not have: its edges, box, button and the gaps between them.
@@ -152,7 +160,7 @@ fn task(t: &Theme, i: usize, item: &Listed, w: f32) -> El {
     let choose = icon_button(t, "choose", to, glyph).key(format!("choose-{i}")).size(MOVE.0, MOVE.1).radius(7.0).group_opacity(0.0, 1.0).tab_index(-1);
     // A done task has none, and keeps its place: its words must not wrap anew.
     let choose = if item.done { el().size(MOVE.0, MOVE.1) } else { choose.on_press(move |s: &mut State| s.choose(i)) };
-    row()
+    editor::sided(row(), label)
         .key(format!("todo-{i}"))
         .role("checkbox")
         .label(label)
@@ -195,8 +203,10 @@ fn section(s: &State, t: &Theme, today: bool, w: f32) -> Vec<El> {
     let group = |tasks: &[(usize, &Listed)]| {
         let (first, path) = (tasks[0].0, tasks[0].1.path.clone());
         let title = s.library.find(&path).map(|n| name(&n.title, now)).unwrap_or_default();
+        let said = title.clone();
         let words = text(title.clone()).font(style(12.5, 550.0, 18.0)).color(t.faint).truncate();
         let head = link(format!("from-{first}"), title).w_full().h(NAME).px(10.0).pt(3.0).items_center().fill(t.paper).sticky_top(0.0).child(words);
+        let head = editor::sided(head, &said);
         col().w_full().child(open(head, path)).children(tasks.iter().map(|&(i, item)| task(t, i, item, w)))
     };
     items.chunk_by(|a, b| a.1.path == b.1.path).map(group).collect()
@@ -265,7 +275,8 @@ fn todo(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
 fn keep(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
     let tile = tile(t, "keep", w, h).px(22.0).py(20.0).gap(8.0).child(title(t, &theme::RENAME, "Keep writing"));
     let Some(n) = s.today.keep.as_ref().and_then(|p| s.library.find(p)) else {
-        return tile.child(text("Your notes will be here.").font(style(15.0, 400.0, 23.0)).color(t.faint));
+        let words = if s.today.lone { "Your other notes will be here." } else { "Your notes will be here." };
+        return tile.child(text(words).font(style(15.0, 400.0, 23.0)).color(t.faint));
     };
     let when = Written::new(n.modified, &ZonedDateTime::now()).map_or(String::new(), |w| w.full());
     let place = if n.folder.is_empty() { when } else { format!("{when}  ·  {}", n.folder.replace('/', " / ")) };
@@ -313,7 +324,8 @@ fn write(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
         .child(el().grow(1.0).min_h(36.0))
         .child(text("Today's note").font(style(21.0, 680.0, 27.0).tracking(-0.3)).color(t.on_fill).truncate())
         .child(input)
-        .on_press(|_: &mut State, tx: &mut Tx| tx.focus(WRITE, false))
+        // The note itself, once there is one.
+        .on_press(|s: &mut State, tx: &mut Tx| if s.library.root.join(format!("{}.md", day())).is_file() { s.open_day(tx) } else { tx.focus(WRITE, false) })
 }
 
 fn lately(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {

@@ -3,7 +3,7 @@
 use crate::palette::WIDTH;
 use crate::state::{Dialog, Filter, Menu, State};
 use crate::theme::{self, Theme, style};
-use crate::{SEARCH, icon_button, notice, window_buttons, word_button};
+use crate::{SEARCH, from_left, icon_button, notice, today, window_buttons, word_button};
 use jiff::ZonedDateTime;
 use penguin_core::find;
 use penguin_core::library::Note;
@@ -95,6 +95,7 @@ fn note_row(s: &State, t: &Theme, n: &Note, stamp: &str) -> El {
     let words = if s.found.is_some() { find::words(&s.query.text) } else { Vec::new() };
     let lead = format!("{stamp}\u{2002}");
     let found = marks(t, preview, &words, lead.len());
+    let title = today::name_now(&n.title);
     let (path, here, gone, bin) = (n.path.clone(), n.path.clone(), n.path.clone(), n.path.clone());
     let delete = |s: &mut State, path: &Path, tx: &mut Tx| {
         s.on = Some(path.to_owned());
@@ -104,7 +105,7 @@ fn note_row(s: &State, t: &Theme, n: &Note, stamp: &str) -> El {
     let item = row()
         .key(note_key(&n.path))
         .role("button")
-        .label(n.title.clone())
+        .label(title.clone())
         .focusable(true)
         .w_full()
         .h(NOTE)
@@ -120,7 +121,7 @@ fn note_row(s: &State, t: &Theme, n: &Note, stamp: &str) -> El {
         .hover(t.hover);
     let said = col().grow(1.0).min_w(0.0).gap(1.0);
     let said = said
-        .child(text(n.title.as_str()).font(style(15.0, 600.0, 21.0)).color(t.ink).truncate().text_highlights(marks(t, &n.title, &words, 0)))
+        .child(from_left(text(title.as_str()).font(style(15.0, 600.0, 21.0)).color(t.ink).text_highlights(marks(t, &title, &words, 0))).w_full())
         .child(text(lead + preview).font(style(13.0, 400.0, 18.0)).color(t.soft).truncate().text_highlights(found));
     let bin = (!n.deleted).then(|| {
         let button = row().key("bin").role("button").label("Delete note").help("Delete note").size(30.0, 30.0).center().radius(8.0).cursor(Cursor::Pointer);
@@ -150,8 +151,7 @@ fn note_row(s: &State, t: &Theme, n: &Note, stamp: &str) -> El {
                 let query = s.query.text.clone();
                 s.open_found(&path, &query, tx);
             } else {
-                s.open(&path);
-                s.place(tx);
+                s.open_to_write(&path, tx);
             }
         })
 }
@@ -204,7 +204,6 @@ const FOLDERS: usize = 7;
 /// The folders in the place that is listed, and a way to make one.
 fn folders(s: &State, t: &Theme) -> Option<El> {
     let within = match &s.filter {
-        _ if s.found.is_some() => return None,
         Filter::All => "",
         Filter::Folder(f) => f.as_str(),
         _ => return None,

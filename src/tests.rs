@@ -1492,7 +1492,9 @@ fn a_long_notice_does_not_cut_off_the_date() {
     let mut w = Window::today("notice", "T\n\n- [ ] one");
     let before = texts(&w);
     w.rt.state.notice = Some("Something went wrong and it takes a great many words to say what it was. ".repeat(3));
+    w.key(Key::Tab, Mods::NONE);
     w.settle();
+    assert!(w.rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Something went wrong"))));
     still(&before, &w, "notice");
 }
 
@@ -2162,5 +2164,312 @@ fn notes_of_one_name_say_when_they_were_written() {
         assert!(times.len() == 2 && times[0].starts_with("Today") && times[0] != times[1], "{words}: {times:?}");
         w.key(Key::Escape, Mods::NONE);
         w.settle();
+    }
+}
+
+#[test]
+fn typing_goes_on_in_a_note_opened_with_the_pointer() {
+    for from in ["keep", "lately-0", "list"] {
+        let mut w = Window::today("point-type", "Groceries\n\nmilk");
+        fs::write(w.root.join("Other.md"), "Groceries\n\nmilk").unwrap();
+        w.wait();
+        if from == "list" {
+            w.go("Other.md")
+        } else {
+            w.press(from)
+        }
+        w.settle();
+        w.kind(" and eggs");
+        assert_eq!(w.text(), "Groceries\n\nmilk and eggs", "opened from {from}");
+    }
+}
+
+#[test]
+fn a_long_note_opens_at_its_top_and_typing_goes_on_at_its_end() {
+    let words = "- [ ] item\nsome words\n".repeat(1500) + "last";
+    for (end, typed) in [("\nthe end", "\nthe end!"), ("\n\n| a | b |\n| - | - |\n| c | d |", "!\n\n| a | b |\n| - | - |\n| c | d |")] {
+        let mut w = Window::open("long-open", &format!("Long\n{words}{end}"));
+        assert_eq!(w.rt.state.scroll, 0.0, "{end}");
+        assert!(w.sees(0) && w.rt.presented("task-5").is_some(), "{end}");
+        assert!(w.rt.state.cell.is_none());
+        w.kind("!");
+        let tail = |t: &str| t[t.len() - 60..].to_owned();
+        assert_eq!(tail(w.text()), tail(&format!("Long\n{words}{typed}")));
+    }
+}
+
+#[test]
+fn a_press_on_the_empty_page_writes_on_at_the_end_of_the_line_beside_it() {
+    let mut w = Window::open("empty-page", "Plan\n\nfirst line\nsecond line");
+    let [x, y, wide, high] = w.rect(editor::VIEWPORT);
+    let line = w.rt.text_line(editor::FIELD, 8).unwrap().rect;
+    for (at, after) in [((x + wide / 2.0, y + high - 30.0), "second line"), ((x + wide - 40.0, line[1] + line[3] / 2.0), "first line")] {
+        w.press_at(at.0, at.1);
+        w.settle();
+        w.kind("+");
+        let end = w.text().find(after).unwrap() + after.len();
+        assert_eq!(&w.text()[end..end + 1], "+", "{after}: {:?}", w.text());
+    }
+}
+
+#[test]
+fn a_press_under_a_table_that_ends_the_note_writes_on_under_it() {
+    let table = "T\n\n| a | b |\n| - | - |\n| c | d |";
+    let mut w = Window::open("under-table", table);
+    let [x, y, wide, high] = w.rect(editor::VIEWPORT);
+    for _ in 0..2 {
+        w.press_at(x + wide / 2.0, y + high - 30.0);
+        w.settle();
+    }
+    w.kind("under");
+    assert_eq!(w.text(), format!("{table}\nunder"));
+}
+
+#[test]
+fn a_press_on_the_empty_page_of_a_deleted_note_changes_nothing() {
+    let mut w = Window::open("empty-deleted", "x\n\n| a |\n| - |");
+    w.rt.state.trash();
+    w.place("trash");
+    let first = w.rt.state.shown().next().unwrap().1.path.clone();
+    w.press(&format!("note:{}", first.display()));
+    w.settle();
+    let [x, y, wide, high] = w.rect(editor::VIEWPORT);
+    w.press_at(x + wide / 2.0, y + high - 30.0);
+    w.settle();
+    w.kind("no");
+    assert_eq!(w.text(), "x\n\n| a |\n| - |");
+}
+
+#[test]
+fn return_starts_a_line_in_a_new_note_made_from_the_search_box() {
+    let mut w = Window::today("new-from-search", "Old");
+    w.browse();
+    w.press(SEARCH);
+    w.settle();
+    w.key(Key::Command('n'), CTRL);
+    w.settle();
+    w.kind("Shopping");
+    w.key(Key::Enter, Mods::NONE);
+    w.kind("Milk");
+    assert_eq!(w.text(), "Shopping\nMilk");
+}
+
+#[test]
+fn todays_note_has_one_name_in_every_place() {
+    let mut w = Window::today("one-name", "Plan");
+    let day = today::day();
+    fs::write(w.root.join(format!("{day}.md")), format!("{day}\n\nwords")).unwrap();
+    w.wait();
+    let named = |w: &Window, place: &str| {
+        let said: Vec<String> = w.rt.elements().into_iter().filter(|e| !e.exiting).flat_map(|e| [e.text, e.label]).flatten().collect();
+        assert!(said.iter().any(|t| t == "Today's note"), "{place}: {said:?}");
+        let date = said.iter().filter(|t| t.contains(&day) && !t.contains("words") && !t.starts_with("note:")).count();
+        assert_eq!(date, 0, "{place}: {said:?}");
+    };
+    named(&w, "today");
+    w.browse();
+    named(&w, "the list");
+    w.key(Key::Command('k'), CTRL);
+    w.settle();
+    named(&w, "the line");
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    w.press(&w.row(&format!("{day}.md")));
+    w.settle();
+    assert!(texts(&w).contains_key("Today's note"), "over its text");
+    w.rt.state.trash();
+    w.settle();
+    assert_eq!(w.notice(), "Deleted “Today's note”");
+}
+
+#[test]
+fn todays_note_is_found_by_its_name_and_by_its_date() {
+    let mut w = Window::today("name-found", "Plan");
+    let day = today::day();
+    fs::write(w.root.join(format!("{day}.md")), format!("{day}\n\nwords")).unwrap();
+    w.wait();
+    let path = w.rt.state.library.notes.iter().find(|n| n.title == day).unwrap().path.clone();
+    for query in ["", "today's", &day] {
+        w.key(Key::Command('k'), CTRL);
+        w.settle();
+        w.kind(query);
+        w.settle();
+        let items = &w.rt.state.palette.as_ref().unwrap().items;
+        assert!(items.iter().any(|i| i.go == palette::Go::Note(path.clone())), "{query}");
+        assert!(items.iter().all(|i| i.go != palette::Go::Day), "{query}: it is there twice");
+        w.key(Key::Escape, Mods::NONE);
+        w.settle();
+    }
+}
+
+#[test]
+fn todays_note_is_in_one_tile_of_today_which_opens_it() {
+    let mut w = Window::today("one-tile", "Plan\n\nwords");
+    let day = today::day();
+    fs::write(w.root.join(format!("{day}.md")), format!("{day}\n\nwords")).unwrap();
+    w.wait();
+    let named = w.rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Today's note")).count();
+    assert_eq!(named, 1);
+    let [x, y, wide, _] = w.rect("write-tile");
+    w.press_at(x + wide / 2.0, y + 30.0);
+    w.settle();
+    w.kind("!");
+    assert_eq!(w.text(), format!("{day}\n\nwords!"));
+}
+
+#[test]
+fn arabic_starts_at_the_right_with_its_checkbox_and_english_at_the_left() {
+    let text = "قائمة\n\n- [ ] شراء الحليب\n- [x] مكالمة\n- [ ] milk\n";
+    let mut w = Window::open("arabic", text);
+    let [x, _, wide, _] = w.rect(editor::FIELD);
+    let boxed = |w: &Window, at: usize| w.rect(&format!("task-{at}"));
+    let tasks: Vec<usize> = text.match_indices("- [").map(|m| m.0).collect();
+    for &at in &tasks[..2] {
+        let [left, _, across, _] = boxed(&w, at);
+        assert!((left + across - (x + wide) - 6.0).abs() < 1.0, "box at {left}, page to {}", x + wide);
+        w.caret(at + 8);
+        let (home, mods) = LINE_ENDS[0].clone();
+        w.key(home, mods);
+        w.settle();
+        let caret = w.rt.elements().into_iter().find(|e| e.key.as_deref() == Some(editor::FIELD)).unwrap().caret.unwrap()[0];
+        assert!(caret <= left + 6.0 && caret > left - 12.0, "words from {caret}, box at {left}");
+        assert!(w.rect("here")[0] >= x + wide, "the button is on their side");
+    }
+    assert!((boxed(&w, tasks[2])[0] - (x - 6.0)).abs() < 1.0);
+    w.press(&format!("task-{}", tasks[0]));
+    assert!(w.text().contains("- [x] شراء"));
+}
+
+#[test]
+fn an_arabic_task_has_its_box_at_the_right_on_today() {
+    let mut w = Window::today("arabic-today", "قائمة\n\n- [ ] شراء الحليب\n- [ ] milk\n");
+    let boxed = |w: &Window, key: &str| {
+        let all = w.rt.elements();
+        let row = all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        let path = row.path.clone() + "/";
+        let tile = all.iter().find(|e| e.path.starts_with(&path) && e.rect[2] == editor::BOX).unwrap();
+        (tile.rect[0] - row.rect[0], row.rect[0] + row.rect[2] - tile.rect[0] - tile.rect[2])
+    };
+    let ((_, right), (left, _)) = (boxed(&w, "todo-0"), boxed(&w, "todo-1"));
+    assert!((right - left).abs() < 0.6 && left < 12.0, "{right} from the right, {left} from the left");
+    w.press("todo-0");
+    assert!(w.file().contains("- [x] شراء"));
+}
+
+#[test]
+fn folders_have_the_accent_colour_in_the_menu_too() {
+    let mut w = Window::today("folder-colour", "Plan");
+    fs::create_dir_all(w.root.join("Work")).unwrap();
+    fs::write(w.root.join("Work/A.md"), "a").unwrap();
+    w.wait();
+    w.browse();
+    let icon = |w: &Window, key: &str| {
+        let all = w.rt.elements();
+        let path = all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).path.clone() + "/";
+        all.iter().find(|e| e.path.starts_with(&path)).map(|e| (e.fill, e.text_color, e.border_color)).unwrap()
+    };
+    let chip = icon(&w, "chip:Work");
+    w.press("places");
+    w.settle();
+    assert_eq!(icon(&w, "folder:Work"), chip);
+}
+
+#[test]
+fn the_text_size_button_stays_under_the_pointer() {
+    for size in [SIZE, (680.0, 480.0)] {
+        let mut w = Window::sized("size-still", "x", size);
+        w.key(Key::Command(','), CTRL);
+        w.settle();
+        let on_screen = |w: &Window| {
+            let zoom = w.rt.state.config.text_size() as f32 / 100.0;
+            w.rect("larger").map(|v| v * zoom)
+        };
+        let before = on_screen(&w);
+        let (x, y) = (before[0] + before[2] / 2.0, before[1] + before[3] / 2.0);
+        for percent in [110, 120, 130, 140, 150] {
+            let zoom = w.rt.state.config.text_size() as f32 / 100.0;
+            w.press_at(x / zoom, y / zoom);
+            assert_eq!(w.rt.state.config.text_size(), percent, "{size:?}");
+            for _ in 0..60 {
+                let now = on_screen(&w);
+                assert!(now.iter().zip(before).all(|(a, b)| (a - b).abs() < 1.0), "{size:?} {percent} %: {before:?} is at {now:?}");
+                w.rt.frame(1.0 / 60.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn searching_leaves_the_list_where_it_is() {
+    let mut w = Window::today("search-still", "Plan\n\nboots");
+    fs::create_dir_all(w.root.join("Work")).unwrap();
+    fs::write(w.root.join("Work/A.md"), "a").unwrap();
+    w.wait();
+    w.browse();
+    let before = w.rect("notes");
+    w.press(SEARCH);
+    w.kind("b");
+    w.settle();
+    assert_eq!(w.rect("notes"), before);
+}
+
+#[test]
+fn a_box_keeps_its_edge_while_it_is_ticked() {
+    let mut w = Window::today("tick-edge", "Jobs\n\n- [ ] one");
+    w.press("todo-0");
+    for frame in 0..20 {
+        let all = w.rt.elements();
+        let drawn = |e: &rune::ElementInfo| e.rect[2] == editor::BOX && (e.border_color.is_some_and(|c| c.a > 0.5) || e.fill.a > 0.9);
+        assert!(all.iter().any(drawn), "frame {frame}");
+        w.rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn an_error_on_the_first_page_moves_nothing() {
+    let settings = std::env::temp_dir().join(format!("penguin-first-error-{}", std::process::id()));
+    let mut rt = app(settings.clone(), None).headless_runtime(SIZE, Env::new(false, 1.0));
+    rt.frame(0.0);
+    let before = rt.presented("choose").unwrap().0;
+    rt.state.notice = Some("Could not open the folder ".repeat(8));
+    // The page is drawn anew when a key was used.
+    rt.key(KeyEvent { key: Key::Command('0'), mods: CTRL });
+    (0..90).for_each(|_| _ = rt.frame(1.0 / 60.0));
+    let said = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Could not"))).expect("the error").rect;
+    assert!(said[3] > 30.0 && said[1] > before[1] + before[3], "{said:?} under {before:?}");
+    assert_eq!(rt.presented("choose").unwrap().0, before);
+    let _ = fs::remove_dir_all(settings);
+}
+
+#[test]
+fn a_long_note_left_scrolled_has_its_boxes_in_the_first_frame_it_is_back() {
+    let mut w = Window::open("long-back", &format!("Long\n{}end", "- [ ] item\nsome words\n".repeat(1500)));
+    let [x, y, wide, high] = w.rect(editor::VIEWPORT);
+    w.rt.wheel(x + wide / 2.0, y + high / 2.0, -30_000.0);
+    w.settle();
+    let boxes = |w: &Window| {
+        let seen = |e: &rune::ElementInfo| e.role == "checkbox" && e.rect[1] > y && e.rect[1] < y + high;
+        w.rt.elements().iter().filter(|e| seen(e)).count()
+    };
+    let there = boxes(&w);
+    assert!(there > 5, "{there}");
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    w.press("keep");
+    assert_eq!(boxes(&w), there);
+}
+
+#[test]
+fn the_words_of_a_note_in_the_list_are_in_the_middle_of_its_row() {
+    for title in ["Plan", "قائمة"] {
+        let mut w = Window::today("row-middle", &format!("{title}\n\nboots"));
+        w.browse();
+        let [x, y, _, high] = w.rect(&w.row("Note.md"));
+        let all = w.rt.elements();
+        let line = |ends: &str| all.iter().find(|e| e.text.as_deref().is_some_and(|t| t.ends_with(ends))).unwrap().rect;
+        let (name, words) = (line(title), line("boots"));
+        let (over, under) = (name[1] - y, y + high - words[1] - words[3]);
+        assert!((over - under).abs() < 1.0, "{title}: {over} over, {under} under");
+        assert!((name[0] - x - 12.0).abs() < 1.0, "{title}: from {}, row from {x}", name[0]);
     }
 }

@@ -4,6 +4,7 @@
 use crate::list::{Written, marks, place_name};
 use crate::state::{Filter, Screen, State};
 use crate::theme::{self, Theme, style};
+use crate::today;
 use jiff::ZonedDateTime;
 use penguin_core::find;
 use penguin_core::library::folder_name;
@@ -144,6 +145,12 @@ pub fn rank(text: &str, query: &str) -> Option<u8> {
     }
 }
 
+/// How well `query` names a note, by its title or by what it is called now.
+pub fn named(title: &str, query: &str) -> Option<u8> {
+    let now = today::name_now(title);
+    rank(title, query).into_iter().chain((now != title).then(|| rank(&now, query)).flatten()).min()
+}
+
 /// What is offered for `query`, the best first.
 fn items(s: &State, query: &str) -> Vec<Item> {
     let query = query.trim();
@@ -151,7 +158,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     let live = || s.library.notes.iter().filter(|n| !n.deleted);
     let note = |n: &penguin_core::library::Note| Item {
         go: Go::Note(n.path.clone()),
-        label: n.title.clone(),
+        label: today::name_now(&n.title),
         line: String::new(),
         hint: if open == Some(&n.path) { "open now".into() } else { n.folder.replace('/', " / ") },
     };
@@ -181,6 +188,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     if query.is_empty() {
         let recent = live().filter(|n| open != Some(&n.path)).take(5).map(note);
         let mut offered: Vec<Item> = recent.chain(actions.into_iter().map(|a| a.0)).collect();
+        day_once(s, &mut offered);
         tell_apart(s, &mut offered);
         return offered;
     }
@@ -198,7 +206,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     action(Go::Look(true), "Dark theme", "look night", "");
     action(Go::Look(false), "Light theme", "look day", "");
 
-    let mut found: Vec<(u8, Item)> = live().filter_map(|n| Some((rank(&n.title, query)?, note(n)))).collect();
+    let mut found: Vec<(u8, Item)> = live().filter_map(|n| Some((named(&n.title, query)?, note(n)))).collect();
     // The order they had, newest first, among equals.
     found.sort_by_key(|f| f.0);
     found.truncate(NOTES);
@@ -222,7 +230,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     // Then notes that only hold the words, first those where words start with them.
     let holding: Vec<_> = s.library.search(query).into_iter().filter(|f| !f.note.deleted).collect();
     let all = holding.len();
-    let mut inside: Vec<_> = holding.into_iter().filter(|f| rank(&f.note.title, query).is_none()).collect();
+    let mut inside: Vec<_> = holding.into_iter().filter(|f| named(&f.note.title, query).is_none()).collect();
     inside.sort_by_key(|f| rank(&f.line, query).is_none_or(|r| r > 1));
     if !inside.is_empty() {
         let mut weak = 0;
@@ -240,6 +248,7 @@ fn items(s: &State, query: &str) -> Vec<Item> {
         found.push((3, Item { go: Go::Search(query.to_owned()), label: format!("All {all} notes with “{query}”"), line: String::new(), hint: String::new() }));
     }
     let mut found = by_kind(found);
+    day_once(s, &mut found);
     tell_apart(s, &mut found);
     found.push(Item { go: Go::New(query.to_owned()), label: format!("New note “{query}”"), line: String::new(), hint: String::new() });
     found
@@ -254,6 +263,16 @@ fn by_kind(mut found: Vec<(u8, Item)>) -> Vec<Item> {
     }
     found.sort_by_key(|(_, item)| (best[&item.go.kind()], item.go.kind()));
     found.into_iter().map(|f| f.1).collect()
+}
+
+/// Today's note is offered once: as the note when it is listed, with the keys of the action.
+fn day_once(s: &State, items: &mut Vec<Item>) {
+    let day = Go::Note(s.library.root.join(format!("{}.md", today::day())));
+    let Some(note) = items.iter().position(|i| i.go == day) else { return };
+    if let Some(action) = items.iter().position(|i| i.go == Go::Day) {
+        items[note].hint = std::mem::take(&mut items[action].hint);
+        items.remove(action);
+    }
 }
 
 /// Notes of the same name also say how they go on, and when they were written.
@@ -440,8 +459,8 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool) -> Option<El
     };
     let rows = p.items.iter().enumerate().flat_map(|(i, item)| {
         let on = i == p.at;
-        let label = text(item.label.clone()).font(style(14.5, 550.0, 20.0)).color(t.ink).truncate();
-        let label = if item.line.is_empty() { label.grow(1.0) } else { label.max_w(WIDTH * 0.4) };
+        let label = text(item.label.clone()).font(style(14.5, 550.0, 20.0)).color(t.ink);
+        let label = if item.line.is_empty() { crate::from_left(label).grow(1.0) } else { label.truncate().max_w(WIDTH * 0.4) };
         let said = (!item.line.is_empty()).then(|| {
             let said = text(item.line.clone()).font(style(13.0, 400.0, 18.0)).color(t.soft).truncate().grow(1.0).min_w(0.0);
             said.text_highlights(marks(t, &item.line, &words, 0))

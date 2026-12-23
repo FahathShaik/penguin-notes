@@ -804,8 +804,8 @@ mod tests {
     }
 
     #[test]
-    fn histories_are_found_where_the_gtk_app_keeps_them() {
-        // It took the path with the system's own slashes.
+    fn histories_stay_where_they_were_kept() {
+        // The name comes from the path with the system's own slashes.
         let name = if cfg!(windows) { "e965a316c30aa2b2eee693fd" } else { "79d845e156c530f11ae813e8" };
         assert_eq!(id(Path::new("Work/Trip.md")), name);
     }

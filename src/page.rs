@@ -3,16 +3,21 @@
 use crate::list::Written;
 use crate::state::{Doc, Menu, State};
 use crate::theme::{self, Theme, style};
-use crate::{editor, icon_button, notice, palette, window_buttons, word_button};
+use crate::{editor, icon_button, notice, palette, today, window_buttons, word_button};
 use jiff::ZonedDateTime;
-use rune::{Cursor, El, ScrollSpec, Tx, col, icon, row, text};
+use rune::{Cursor, Drag, El, Phase, ScrollSpec, Tx, col, icon, row, text};
 
 /// When the note was written, and its folder, which a press changes.
 pub fn about(s: &State, t: &Theme, doc: &Doc) -> El {
     let font = || style(13.0, 400.0, 18.0);
     let Some(note) = s.library.find(&doc.file.path) else { return row() };
     let when = Written::new(note.modified, &ZonedDateTime::now()).map_or(String::new(), |w| w.full());
-    let line = row().gap(6.0).items_center().min_w(0.0).child(text(when).font(font()).color(t.faint));
+    let dot = || text("·").font(font()).color(t.faint);
+    let line = row().gap(6.0).items_center().min_w(0.0);
+    // Its title stays as it is in the file.
+    let name = today::name_now(&note.title);
+    let line = if name == note.title { line } else { line.child(text(name).font(font()).color(t.faint)).child(dot()) };
+    let line = line.child(text(when).font(font()).color(t.faint));
     if note.deleted || note.unsaved {
         return line;
     }
@@ -35,7 +40,17 @@ pub fn about(s: &State, t: &Theme, doc: &Doc) -> El {
         .child(icon(&theme::FOLDER, 15.0).color(t.faint))
         .child(text(name).font(font()).color(t.faint).truncate())
         .on_press(palette::ask_folder);
-    line.child(text("·").font(font()).color(t.faint)).child(folder)
+    line.child(dot()).child(folder)
+}
+
+/// A press beside or under the words puts the caret where they end there.
+fn press(_: &mut State, at: &mut Drag, tx: &mut Tx) {
+    // A finger may be about to scroll.
+    let pressed = if at.touch() { at.phase == Phase::Up && !at.cancelled() && at.dx.hypot(at.dy) < 8.0 } else { at.phase == Phase::Down };
+    if pressed {
+        let [x, y] = at.window_point();
+        tx.text_offset_at(editor::FIELD, x, y, editor::write_at);
+    }
 }
 
 pub fn view(s: &State, t: &'static Theme, maximized: bool, window: f32, narrow: bool) -> El {
@@ -70,6 +85,8 @@ pub fn view(s: &State, t: &'static Theme, maximized: bool, window: f32, narrow: 
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_margin(40.0)
         .on_scroll_offset_state(editor::on_scroll)
+        .cursor(Cursor::Text)
+        .on_drag(press)
         .child(row().w_full().justify_center().pt(if narrow { 10.0 } else { 34.0 }).pb(120.0).px(side).child(sheet));
     page.child(body)
 }
