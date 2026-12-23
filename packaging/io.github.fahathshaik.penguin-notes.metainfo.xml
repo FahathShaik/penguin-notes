@@ -39,22 +39,7 @@
   <releases>
     <release version="0.3.0" date="2026-12-23">
       <description>
-        <p>A new app written in Rust, with a Today page, faster search, tables edited in place, workspaces and accent colours. It opens your existing notes and settings as they are.</p>
-      </description>
-    </release>
-    <release version="0.2.1" date="2026-12-20">
-      <description>
-        <p>Switch App ID to io.github.fahathshaik.penguin-notes and add Flathub AppStream metadata and Flatpak manifest.</p>
-      </description>
-    </release>
-    <release version="0.2.0" date="2026-12-20">
-      <description>
-        <p>Nested folder management, automatic link updates, responsive layout, system text scaling, installed font picker, recent libraries switcher, and semantic theme polish.</p>
-      </description>
-    </release>
-    <release version="0.1.0" date="2026-12-20">
-      <description>
-        <p>Initial release of Penguin Notes for Linux.</p>
+        <p>A Today page, fast search, tables edited in place, workspaces and accent colours.</p>
       </description>
     </release>
   </releases>

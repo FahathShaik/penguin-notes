@@ -12,9 +12,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p dist
 rm -f dist/$name* dist/LICENSES.txt
-python=$(command -v python3 || command -v python)
 cat LICENSE assets/LICENSE > "$stage/copyright"
-"$python" scripts/notices.py >> "$stage/copyright"
+cargo run --quiet --profile quick --locked -p penguin-core --example notices >> "$stage/copyright"
 
 linux() {
     cargo build --release --locked

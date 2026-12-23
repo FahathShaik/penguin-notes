@@ -1,5 +1,5 @@
-//! What the app remembers between runs, in the same two files as the GTK app before
-//! version 0.3. Settings it does not know are kept as they are.
+//! What the app remembers between runs, in two files. Settings it does not
+//! know are kept as they are.
 
 use crate::disk::atomic_write;
 use serde_json::{Map, Value, json};
@@ -161,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_of_the_gtk_app_are_read_and_unknown_ones_kept() {
+    fn saved_settings_are_read_and_unknown_ones_kept() {
         let dir = dir("keep");
         let old = r#"{"family":"Inter","positions":{"/n/a.md":[3,12.5]},"width":900,"height":700,"maximized":false,"theme":"dark","last_note":"a.md","recent_libraries":["/n"]}"#;
         fs::write(dir.join("state.json"), old).unwrap();

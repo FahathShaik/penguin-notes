@@ -19,7 +19,7 @@ Changes made to the files by other apps show up when you come back to the window
 - Any `- [ ]` line in a note is a task. Tick it on Today or in its note.
 - Point at a task and press the moon to leave it for **Later**, or the sun to do it **Today**. With the keyboard, move with Up and Down, tick with Enter and press **T** to move it.
 - **Add a task for today** writes the task into today's note.
-- **Today's note** is a file named after the date, such as `2026-12-23.md`. Start typing on Today to write in it, or press **Ctrl+D**.
+- **Today's note** is a file named after the date, such as `2026-12-23.md`. Start typing on Today to write in it, or press **Ctrl+D**. The app calls it "Today's note" everywhere, and notes of other days by their day, such as "Yesterday". You can find them by either name.
 
 ## Writing
 
@@ -86,11 +86,7 @@ Removing the app leaves your notes, settings and backups where they are.
 
 To remove the settings and backups too, delete the `penguin-notes` settings folder named above.
 
-## Coming from version 0.2
-
-Version 0.3 opens the same notes, pins, history, backups and settings, without converting anything.
-
-Not in version 0.3 yet:
+## Not available yet
 
 - showing, pasting and inserting images
 - opening `[[note links]]`
@@ -98,12 +94,6 @@ Not in version 0.3 yet:
 - the Markdown source view
 - choosing how notes are sorted, and renaming a note's file
 - dragging notes and folders
-- capturing a note from other apps with `--capture`
+- capturing a note from other apps
 
-Images and note links already in your notes stay in the files. Font family, line spacing, HTML export and **Back up now** were left out on purpose.
-
-If you ran `install-launcher.sh` for an earlier version, its launcher still points at the old Python file and hides the new one. Remove it:
-
-```sh
-rm ~/.local/share/applications/io.github.fahathshaik.penguin-notes.desktop
-```
+Images and note links already in your notes stay in the files.

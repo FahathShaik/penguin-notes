@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  Built with <a href="https://www.rust-lang.org">Rust</a> and <a href="https://github.com/anomalyco/rune">Rune</a>, a native UI framework.
+</p>
+
+<p align="center">
   <a href="https://github.com/FahathShaik/penguin-notes/actions/workflows/ci.yml"><img src="https://github.com/FahathShaik/penguin-notes/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/FahathShaik/penguin-notes/releases/latest"><img src="https://img.shields.io/github/v/release/FahathShaik/penguin-notes" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
@@ -65,12 +69,6 @@ cargo run --release
 `./scripts/package.sh` builds the packages for your system into `dist/`.
 
 </details>
-
-### Coming from version 0.2
-
-Version 0.3 is a new app, written in Rust in place of Python and GTK. It opens the same notes, pins, history, backups and settings. Nothing is converted.
-
-A few things have not moved over yet: showing and adding images, `[[note links]]`, find and replace, the Markdown source view, sorting, dragging notes to folders, and capture from other apps. Your images and links stay in the files as they are. See the [guide](docs/guide.md#coming-from-version-02) for the full list and for removing an old launcher.
 
 ## Get started
 
