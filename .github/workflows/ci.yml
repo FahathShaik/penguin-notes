@@ -15,7 +15,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
 jobs:
-  # What a change needs: nothing for text alone, and packages only for a release or a change to how they are made.
+  # What a change needs: nothing for text or the website alone, and packages only for a release or a change to how they are made.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -43,8 +43,8 @@ jobs:
             files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" --jq ".files[] | $names")
           fi
           if [ -n "${files:-}" ]; then
-            text='^([^/]+\.md|docs/.*|\.github/(ISSUE_TEMPLATE/.*|CODEOWNERS|release\.yml|pull_request_template\.md))$'
-            made='^(packaging/|scripts/|build\.rs$|rust-toolchain\.toml$|\.github/workflows/)'
+            text='^([^/]+\.md|(docs|site)/.*|\.github/(ISSUE_TEMPLATE/.*|CODEOWNERS|release\.yml|pull_request_template\.md|workflows/site\.yml))$'
+            made='^(packaging/|scripts/|build\.rs$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
             grep -qvE "$text" <<< "$files" || code=false
             grep -qE "$made" <<< "$files" || packages=false
           fi
