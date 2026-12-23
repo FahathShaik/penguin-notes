@@ -6,7 +6,7 @@
 
 Choose a folder on first launch. Every note is a plain Markdown file (`.md`) in it, and every folder in the app is a folder on disk. The first line of a note is its title, and a new file is named after it. Changing the title later keeps the file name.
 
-Open **All notes** and use the row of names above the list to look into a folder. Inside a folder, the **…** button makes a folder in it, renames it or deletes it. The notes of a deleted folder move to **Recently Deleted**. Right-click a note in the list to pin, move, duplicate or delete it. To move an open note, press the folder's name under the title. Typing a new name there makes the folder.
+Open **All notes** and use the row of names above the list to look into a folder. Inside a folder, the **…** button makes a folder in it, renames it or deletes it. The notes of a deleted folder move to **Recently Deleted**. If the folder holds other kinds of files, they and the folder stay. Right-click a note in the list to pin, move, duplicate or delete it. To move an open note, press the folder's name under the title. Typing a new name there makes the folder.
 
 A **workspace** is a separate notes folder, such as one for work and one for home. Press **Ctrl+K** and choose **Add a workspace**, or switch between those you have. **Settings** can also make the app forget one. Its files stay.
 
@@ -74,6 +74,17 @@ Backups are on the same computer and are not encrypted. Keep another copy on a s
 
 - Pins, tasks chosen for today, deleted notes, images and version history are in the hidden `.penguin` folder inside your notes folder. Copy it along with your notes.
 - Settings and daily backups are in a `penguin-notes` folder: in `~/.config` on Linux (or under `$XDG_CONFIG_HOME`), in `%APPDATA%` on Windows and in `~/Library/Application Support` on macOS.
+
+## Uninstalling
+
+Removing the app leaves your notes, settings and backups where they are.
+
+- **Ubuntu and Debian:** `sudo apt remove penguin-notes`
+- **Linux, from the `.tar.gz`:** delete `~/.local/bin/penguin-notes`, the folder `~/.local/share/doc/penguin-notes`, and the files named `io.github.fahathshaik.penguin-notes` in `~/.local/share/applications`, `~/.local/share/metainfo` and `~/.local/share/icons/hicolor/scalable/apps`.
+- **Windows:** remove Penguin Notes in **Settings → Apps**.
+- **macOS:** move Penguin Notes from Applications to the Bin.
+
+To remove the settings and backups too, delete the `penguin-notes` settings folder named above.
 
 ## Coming from version 0.2
 
