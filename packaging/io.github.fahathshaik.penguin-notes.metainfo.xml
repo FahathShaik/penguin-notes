@@ -10,14 +10,16 @@
   </developer>
   <description>
     <p>
-      Penguin Notes is a fast, local-first GTK 4 Markdown notebook for Linux.
+      Penguin Notes is a fast, local-first Markdown notebook for Linux.
       Your notes stay in a plain folder on disk with no account or cloud lock-in.
     </p>
     <ul>
-      <li>Live inline formatting for headings, checklists, quotes, tags, links, tables, and images</li>
-      <li>Nested folders, drag-and-drop organization, recent libraries, and Recently Deleted recovery</li>
-      <li>Command palette (Ctrl+K), global quick capture, daily notes, task view, and reading mode</li>
-      <li>Responsive multi-pane layout, searchable font picker, system text scaling, and light/dark themes</li>
+      <li>A Today page with your open tasks and the notes you wrote last</li>
+      <li>Headings, checklists, quotes, tags, links, code and tables formatted as you write</li>
+      <li>Search that takes words in any order and shows the line that holds them</li>
+      <li>Folders, tags and separate workspaces</li>
+      <li>Version history, daily backups and Recently Deleted</li>
+      <li>Light and dark themes with an accent colour of your choice</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.fahathshaik.penguin-notes.desktop</launchable>
@@ -26,8 +28,8 @@
   <url type="vcs-browser">https://github.com/FahathShaik/penguin-notes</url>
   <screenshots>
     <screenshot type="default">
-      <caption>Penguin Notes workspace showing folders, note list, checklist, and inline table</caption>
-      <image width="1180" height="765">https://raw.githubusercontent.com/FahathShaik/penguin-notes/v0.2.0/docs/penguin-notes.png</image>
+      <caption>The Today page with tasks and recent notes</caption>
+      <image width="2360" height="1530">https://raw.githubusercontent.com/FahathShaik/penguin-notes/v0.3.0/docs/penguin-notes.png</image>
     </screenshot>
   </screenshots>
   <branding>
@@ -35,6 +37,11 @@
     <color type="primary" scheme_preference="dark">#232f43</color>
   </branding>
   <releases>
+    <release version="0.3.0" date="2026-12-23">
+      <description>
+        <p>A new app written in Rust, with a Today page, faster search, tables edited in place, workspaces and accent colours. It opens your existing notes and settings as they are.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-20">
       <description>
         <p>Switch App ID to io.github.fahathshaik.penguin-notes and add Flathub AppStream metadata and Flatpak manifest.</p>

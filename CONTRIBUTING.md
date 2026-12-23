@@ -12,25 +12,47 @@ Use a temporary library for development. Never attach real notes or backups to a
 
 ## Local checks
 
-Install the dependencies in the [README](README.md). On Ubuntu also install `xvfb`, `xauth` and `desktop-file-utils` for headless tests and packaging.
+Install [Rust](https://rustup.rs). The toolchain version is pinned in `rust-toolchain.toml`. These are the checks CI runs:
 
 ```sh
-XDG_CONFIG_HOME="$(mktemp -d)" ./penguin.py
-GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -v
+cargo fmt --all --check
+cargo clippy --profile quick --workspace --all-targets -- -D warnings
+cargo test --profile quick --workspace
 ```
 
-Keep changes focused. Add regression tests for parsing, editing or storage. Check both themes for visual changes. In a graphical session, you can also run `python3 -m unittest discover -s tests -v`. Tests use temporary folders.
+Try your changes on the made-up notes in `sample-notes`, with settings of their own:
+
+```sh
+XDG_CONFIG_HOME="$(mktemp -d)" cargo run --profile quick -- sample-notes
+```
+
+Only one Penguin Notes runs at a time, so close the installed app first. Keep changes focused. Add a test for logic that can break, such as parsing, editing or storage. Check both themes for visual changes. Tests open no windows and use temporary folders.
+
+## Where things are
+
+- `core/` holds files, Markdown, search and settings. It does not know about windows.
+- `src/` holds the window, drawn with [Rune](https://github.com/anomalyco/rune). Only this part may use Rune's interface. Rune is young, so every Rune crate stays on the same pinned commit.
+- `packaging/` and `scripts/package.sh` make the release files.
 
 ## Performance check
 
-Run `python3 benchmark.py` in a graphical session. It opens a temporary library of 200 notes and reports median handler times after two warm-ups. The typing case inserts characters near the start of a 500-item formatted checklist. The save case includes the file write and filesystem sync. These timings exclude deferred painting and the intentional autosave delay. The benchmark does not use your notes or change your configured folder.
+Measure on made-up notes when a change touches typing, search or loading:
+
+```sh
+cargo run --profile quick -p penguin-core --example measure
+cargo test --profile quick -- --ignored --nocapture --test-threads 1 timing
+```
+
+Typing in a note of 5,000 lines should stay under 16 ms.
+
+To take a picture without opening a window, build with `--features tooling` and pass a folder, `--snap picture.png` and a scene from `src/main.rs`, such as `--scene page`.
 
 ## Releases
 
-Only repository admins can create, update or delete version tags. To prepare a release, push a new `vMAJOR.MINOR.PATCH` tag on the tested commit from main. Merging a pull request alone does not create a release.
+Only repository admins can create, update or delete version tags. To prepare a release, set the version in `Cargo.toml` and the metainfo file, merge it, then push a matching `vMAJOR.MINOR.PATCH` tag on the tested commit from main. Merging a pull request alone does not create a release.
 
-CI runs the tests, builds the versioned Debian package and portable archive, and verifies the checksums. It then creates a draft GitHub release with both packages, SHA256SUMS and generated release notes. An existing release is left unchanged.
+CI runs the checks, builds the Debian package and the portable archive, installs the package and verifies the checksums. It then creates a draft GitHub release with both files, SHA256SUMS and generated release notes. An existing release is left unchanged.
 
-Before publishing manually, review the draft, download all three files into one directory, run `sha256sum -c SHA256SUMS` there and test both packages with an empty library.
+Before publishing manually, review the draft, download all three files into one directory, run `sha256sum -c SHA256SUMS` there and test both packages with an empty folder.
 
 Use the bug, enhancement and documentation labels on pull requests to group the notes. Use skip-changelog for changes that should stay out of the release notes.
