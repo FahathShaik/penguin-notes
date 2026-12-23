@@ -1749,6 +1749,37 @@ fn arrows_go_through_a_table_and_out_of_it() {
 }
 
 #[test]
+fn a_table_dragged_over_is_selected_and_removed_and_the_line_above_is_not_the_table() {
+    let ends = "T\n\nabove\n\n| x | y |\n|---|---|\n| 1 | 2 |";
+    for (note, without) in [(GRID, "T\n\nabove\n\nbelow"), (ends, "T\n\nabove\n")] {
+        for key in [Key::Backspace, Key::Delete] {
+            let mut w = Window::open("table-drag", note);
+            let [x, top, _, high] = w.rect(&format!("grid-{}", note.find("| x").unwrap()));
+            let above = top - 20.0;
+            w.press_at(x + 5.0, above);
+            w.settle();
+            assert!(w.in_note(), "a press above a table is not in it");
+            let mut drag = |from: f32, to: f32| {
+                w.rt.pointer_down(x + 5.0, from);
+                w.rt.frame(1.0 / 60.0);
+                w.rt.pointer_move(x + 5.0, to);
+                w.rt.frame(1.0 / 60.0);
+                w.rt.pointer_up(x + 5.0, to);
+                w.settle();
+                let edit = &w.rt.state.doc.as_ref().unwrap().edit;
+                edit.text[edit.anchor.min(edit.focus)..edit.anchor.max(edit.focus)].to_owned()
+            };
+            let words = drag(above - 27.0, above);
+            assert!(words.ends_with('\n') && !words.contains('|'), "{words:?}");
+            assert!(drag(above, top + high + 14.0).contains("| 1 | 2 |"));
+            w.key(key, Mods::NONE);
+            w.settle();
+            assert_eq!(w.text(), without);
+        }
+    }
+}
+
+#[test]
 fn keys_beside_a_table_never_break_it() {
     let mut w = Window::open("table-join", GRID);
     let end = GRID.find("\n\nbelow").unwrap();
