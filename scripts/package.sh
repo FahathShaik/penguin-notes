@@ -69,7 +69,9 @@ mac() {
     cp "$stage/copyright" "$app/Resources/LICENSES.txt"
     codesign --force --sign - "$stage/disk/Penguin Notes.app"
     ln -s /Applications "$stage/disk/Applications"
-    hdiutil create -volname "Penguin Notes" -srcfolder "$stage/disk" -format UDZO "dist/$name-$version-macos.dmg"
+    # With room to spare: the size macOS works out for itself can be too small.
+    size=$(($(du -sm "$stage/disk" | cut -f1) + 50))
+    hdiutil create -volname "Penguin Notes" -srcfolder "$stage/disk" -fs HFS+ -size ${size}m -format UDZO "dist/$name-$version-macos.dmg"
 }
 
 windows() {
