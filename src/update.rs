@@ -30,7 +30,7 @@ pub const FEED: &str = match option_env!("PENGUIN_UPDATE_FEED") {
 /// The public half of the pair that releases are signed with, in hexadecimal.
 const SIGNER: &str = match option_env!("PENGUIN_UPDATE_SIGNER") {
     Some(signer) => signer,
-    None => "",
+    None => "8646245fd6bfa01ee13d5c400bc075f46a710382d30f0bb87beb36e0228232df",
 };
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The argument that has the installed program put an update in place, as the administrator.
