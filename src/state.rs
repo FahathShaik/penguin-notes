@@ -1004,7 +1004,7 @@ impl State {
     pub fn show_folder(&mut self, tx: &mut Tx) {
         self.menu = None;
         if let Filter::Folder(folder) = &self.filter
-            && tx.open_path(self.library.root.join(folder)).is_err()
+            && tx.open_path(self.library.at(folder)).is_err()
         {
             self.notice = Some("Could not open the folder".into());
         }

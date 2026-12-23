@@ -161,7 +161,7 @@ fn ticking_does_not_scroll_or_move_the_caret() {
     let text = format!("# T\n{}- [ ] far\n", "word\n".repeat(200));
     let mut w = Window::open("still", &text);
     w.caret(0);
-    w.key(Key::End, Mods { cmd: true, ctrl: true, ..Mods::NONE });
+    w.key(Key::End, CTRL);
     w.settle();
     let task = format!("task-{}", text.find("- [ ]").unwrap());
     let before = w.rect(&task);
@@ -176,9 +176,8 @@ fn checkboxes_far_down_a_long_note_appear_and_work() {
     let text = format!("# T\n{}", "- [ ] item\nsome words\n".repeat(1500));
     let mut w = Window::open("far", &text);
     w.caret(0);
-    let ctrl = Mods { cmd: true, ctrl: true, ..Mods::NONE };
     for (key, at) in [(Key::End, text.rfind("- [ ]").unwrap()), (Key::Home, 4)] {
-        w.key(key, ctrl);
+        w.key(key, CTRL);
         w.settle();
         w.press(&format!("task-{at}"));
         assert_eq!(&w.text()[at..at + 5], "- [x]");
@@ -250,9 +249,8 @@ fn undo_returns_a_tick_and_a_list_change() {
     w.press("task-0");
     w.caret(7);
     w.key(Key::Enter, Mods::NONE);
-    let undo = Mods { cmd: true, ctrl: true, ..Mods::NONE };
-    w.key(Key::Command('z'), undo);
-    w.key(Key::Command('z'), undo);
+    w.key(Key::Command('z'), CTRL);
+    w.key(Key::Command('z'), CTRL);
     assert_eq!(w.text(), "- [ ] a");
 }
 
@@ -279,8 +277,7 @@ fn switching_notes_saves_the_one_left_behind() {
     let mut w = Window::open("switch", "first");
     w.caret(5);
     w.kind("!");
-    let ctrl = Mods { cmd: true, ctrl: true, ..Mods::NONE };
-    w.key(Key::Command('n'), ctrl);
+    w.key(Key::Command('n'), CTRL);
     w.settle();
     assert_eq!(w.file(), "first!");
     assert_eq!(w.text(), "");
@@ -330,11 +327,15 @@ impl Window {
     }
 
     fn row(&self, name: &str) -> String {
-        format!("note:{}", penguin_core::disk::real(&self.root).unwrap().join(name).display())
+        format!("note:{}", penguin_core::disk::real(&self.root).unwrap().join(name).components().collect::<PathBuf>().display())
     }
 }
 
-const CTRL: Mods = Mods { cmd: true, ctrl: true, ..Mods::NONE };
+/// The key of shortcuts: Ctrl, or ⌘ on a Mac.
+const CTRL: Mods = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::NONE };
+/// The keys to the ends of a line. A Mac's Home and End go to those of the note.
+const LINE_ENDS: [(Key, Mods); 2] =
+    if cfg!(target_os = "macos") { [(Key::Left, CTRL), (Key::Right, CTRL)] } else { [(Key::Home, Mods::NONE), (Key::End, Mods::NONE)] };
 
 #[test]
 fn the_first_run_asks_for_a_folder_and_opens_nothing() {
@@ -1403,18 +1404,19 @@ fn what_is_in_a_tile_stays_inside_it_at_every_size() {
 
 #[test]
 fn selecting_across_styled_words_does_not_move_them() {
+    let [(home, home_mods), (end_key, end_mods)] = LINE_ENDS;
     let text = "T\n\nsome **bold** and *slanted* and `code` words\n";
     let mut w = Window::open("select-still", text);
     w.caret(3);
     let x = |w: &Window| w.rt.elements().into_iter().find(|e| e.key.as_deref() == Some(editor::FIELD)).unwrap().caret.unwrap()[0];
-    w.key(Key::End, Mods::NONE);
+    w.key(end_key.clone(), end_mods);
     w.settle();
     let end = x(&w);
-    w.key(Key::Home, Mods { shift: true, ..Mods::NONE });
+    w.key(home.clone(), Mods { shift: true, ..home_mods });
     w.settle();
-    w.key(Key::End, Mods::NONE);
-    w.key(Key::Home, Mods::NONE);
-    w.key(Key::End, Mods { shift: true, ..Mods::NONE });
+    w.key(end_key.clone(), end_mods);
+    w.key(home, home_mods);
+    w.key(end_key, Mods { shift: true, ..end_mods });
     w.settle();
     let edit = &w.rt.state.doc.as_ref().unwrap().edit;
     assert_eq!(&edit.text[edit.anchor..edit.focus], text.lines().nth(2).unwrap());

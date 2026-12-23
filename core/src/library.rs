@@ -71,6 +71,8 @@ const FORBIDDEN: [char; 8] = ['<', '>', ':', '"', '\\', '|', '?', '*'];
 
 /// The name of a path's own folder among histories and backups.
 pub fn id(path: &Path) -> String {
+    // Windows takes both slashes in a path, but the name must not depend on which was used.
+    let path: PathBuf = path.components().collect();
     Sha256::digest(path.as_os_str().as_encoded_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -138,7 +140,7 @@ impl Library {
     }
 
     fn trash_root(&self) -> PathBuf {
-        self.root.join(TRASH)
+        self.at(TRASH)
     }
 
     /// Reads what changed on disk. Returns whether anything did. When the library itself cannot
@@ -236,6 +238,13 @@ impl Library {
         self.notes.iter().find(|n| n.path == path)
     }
 
+    /// The path of what is called `name` in the library, `/`-separated, with this system's slashes.
+    pub fn at(&self, name: &str) -> PathBuf {
+        let mut path = self.root.clone();
+        path.extend(name.split('/').filter(|part| !part.is_empty()));
+        path
+    }
+
     /// A note's name within the library, `/`-separated.
     pub fn key(&self, path: &Path) -> String {
         relative(path, &self.root)
@@ -271,7 +280,7 @@ impl Library {
 
     /// Lists an empty note in `folder`. It reaches the disk with its first text.
     pub fn create(&mut self, folder: &str) -> io::Result<File> {
-        let dir = self.root.join(folder);
+        let dir = self.at(folder);
         self.check_folder(&dir)?;
         let path = unique(dir.join("New Note.md"));
         let mut note = self.note(path.clone(), "", SystemTime::now(), 0);
@@ -318,7 +327,7 @@ impl Library {
     }
 
     fn history(&self, note: &Path) -> PathBuf {
-        self.root.join(".penguin/history").join(id(note.strip_prefix(&self.root).unwrap_or(note)))
+        self.at(".penguin/history").join(id(note.strip_prefix(&self.root).unwrap_or(note)))
     }
 
     /// Earlier versions of a note, newest first.
@@ -523,7 +532,7 @@ impl Library {
         if !folder.is_empty() && folder_name(folder).as_deref() != Some(folder) {
             return Err(invalid("a folder cannot have that name"));
         }
-        let to = self.root.join(folder).join(note.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+        let to = self.at(folder).join(note.file_name().ok_or(io::ErrorKind::InvalidInput)?);
         if to == note {
             return Ok(to);
         }
@@ -540,7 +549,7 @@ impl Library {
     /// Makes an empty folder. Fails when there is one of that name, whatever its capitals.
     pub fn create_folder(&mut self, folder: &str) -> io::Result<()> {
         self.check_new(folder, None)?;
-        self.make_folder(&self.root.join(folder))?;
+        self.make_folder(&self.at(folder))?;
         self.list_folders(Some(Path::new(folder)));
         Ok(())
     }
@@ -551,8 +560,7 @@ impl Library {
         }
         let taken = self.folders.iter().any(|f| Some(f.as_str()) != old && f.to_lowercase() == folder.to_lowercase());
         // It may be a file, or a folder not listed.
-        if taken || (old != Some(folder) && self.root.join(folder).symlink_metadata().is_ok() && old.is_none_or(|o| o.to_lowercase() != folder.to_lowercase()))
-        {
+        if taken || (old != Some(folder) && self.at(folder).symlink_metadata().is_ok() && old.is_none_or(|o| o.to_lowercase() != folder.to_lowercase())) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "there is already one of that name"));
         }
         Ok(())
@@ -570,7 +578,7 @@ impl Library {
         if new == folder {
             return Ok((new, Vec::new()));
         }
-        let (from, to) = (self.root.join(folder), self.root.join(&new));
+        let (from, to) = (self.at(folder), self.at(&new));
         self.check_folder(&from)?;
         fs::rename(&from, &to)?;
         // The folder has moved whatever happens to what is kept about its notes.
@@ -601,7 +609,7 @@ impl Library {
         if folder_name(folder).as_deref() != Some(folder) {
             return Err(invalid("not a folder of this library"));
         }
-        let dir = self.root.join(folder);
+        let dir = self.at(folder);
         self.check_folder(&dir)?;
         let notes: Vec<PathBuf> =
             self.notes.iter().filter(|n| !n.deleted && !n.unsaved && Self::is_within(&n.folder, folder)).map(|n| n.path.clone()).collect();
@@ -611,7 +619,7 @@ impl Library {
             let mut inside: Vec<&String> = self.folders.iter().filter(|f| Self::is_within(f, folder)).collect();
             inside.sort_by_key(|f| std::cmp::Reverse(f.len()));
             for f in inside {
-                let _ = fs::remove_dir(self.root.join(f));
+                let _ = fs::remove_dir(self.at(f));
             }
         }
         self.refresh()?;
@@ -728,6 +736,14 @@ mod tests {
 
     fn read(root: &Temp, path: &str) -> String {
         fs::read_to_string(root.0.join(path)).unwrap()
+    }
+
+    #[test]
+    fn a_path_has_one_history_however_it_is_written() {
+        let (_root, lib) = library("one-history", &[("Work/In/a.md", "a")]);
+        assert_eq!(lib.at("Work/In/a.md"), lib.notes[0].path);
+        assert_eq!(id(Path::new("Work/In/a.md")), id(&["Work", "In", "a.md"].iter().collect::<PathBuf>()));
+        assert_eq!((lib.at(""), id(Path::new("Work//a.md"))), (lib.root.clone(), id(Path::new("Work/a.md"))));
     }
 
     #[test]
