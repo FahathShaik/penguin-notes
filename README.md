@@ -5,7 +5,7 @@
 <h1 align="center">Penguin Notes</h1>
 
 <p align="center">
-  A fast notes and tasks app for Linux.<br>
+  A fast notes and tasks app for Linux, Windows and macOS.<br>
   Your notes live in a folder you choose, as plain Markdown files.
 </p>
 
@@ -35,15 +35,23 @@
 
 ## Install
 
-**Ubuntu 24.04 or newer**: download the `.deb` from the [latest release](https://github.com/FahathShaik/penguin-notes/releases/latest) and open it with your software installer.
+Download the file for your computer from the [latest release](https://github.com/FahathShaik/penguin-notes/releases/latest).
 
-**Other Linux distributions** (x86-64, glibc 2.39 or newer): extract the `.tar.gz` from the same release, then copy its `bin` and `share` folders into `~/.local`:
+| System | File |
+| --- | --- |
+| Ubuntu 24.04 or newer | `.deb`: open it with your software installer |
+| Other Linux (x86-64, glibc 2.39 or newer) | `.tar.gz`: extract it, then run `cp -r bin share ~/.local/` in its folder |
+| Windows 10 or 11 (x64) | `setup.exe`, or the `.zip` to run it without installing |
+| macOS 13 or newer (Apple and Intel) | `.dmg`: drag Penguin Notes to Applications |
 
-```sh
-cp -r bin share ~/.local/
-```
+**The Windows and macOS versions are new and not signed yet**, so the system warns you the first time:
 
-Penguin Notes draws with Vulkan. Without a graphics driver for it, the app draws in software and uses more memory.
+- On Windows, choose **More info**, then **Run anyway**.
+- On macOS, try to open the app once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+You can check a download against `SHA256SUMS` in the release.
+
+On Linux, Penguin Notes draws with Vulkan. Without a graphics driver for it, the app draws in software and uses more memory.
 
 <details>
 <summary>Build from source</summary>
@@ -54,7 +62,7 @@ Install [Rust](https://rustup.rs) and a C compiler. The first build fetches the 
 cargo run --release
 ```
 
-`./scripts/package.sh` builds the `.deb` and `.tar.gz` into `dist/`.
+`./scripts/package.sh` builds the packages for your system into `dist/`.
 
 </details>
 
@@ -66,7 +74,7 @@ A few things have not moved over yet: showing and adding images, `[[note links]]
 
 ## Get started
 
-Choose a folder for your notes on first launch. Press **Ctrl+N** to write a note, or **Ctrl+K** to find notes and commands. The first line becomes the title.
+Choose a folder for your notes on first launch. Press **Ctrl+N** to write a note, or **Ctrl+K** to find notes and commands (**⌘** instead of Ctrl on a Mac). The first line becomes the title.
 
 The [user guide](docs/guide.md) covers [shortcuts](docs/guide.md#shortcuts), [tasks](docs/guide.md#today-and-tasks) and [backups](docs/guide.md#backups-and-recovery).
 

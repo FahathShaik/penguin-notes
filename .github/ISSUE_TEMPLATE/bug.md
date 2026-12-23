@@ -9,6 +9,6 @@ labels: bug
 
 ## System details
 - Penguin Notes version (`penguin-notes --version`) and installation method
-- Linux distribution, desktop and graphics card
+- System (Linux distribution and desktop, Windows or macOS version) and graphics card
 
 Remove personal notes and paths from screenshots and logs.

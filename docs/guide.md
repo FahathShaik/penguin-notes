@@ -41,6 +41,8 @@ Press **Ctrl+K** and type. It finds commands, note names and words inside notes.
 
 ## Shortcuts
 
+On a Mac, press **⌘** instead of Ctrl.
+
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+K | Find a note or a command |
@@ -71,7 +73,7 @@ Backups are on the same computer and are not encrypted. Keep another copy on a s
 ## Where things are stored
 
 - Pins, tasks chosen for today, deleted notes, images and version history are in the hidden `.penguin` folder inside your notes folder. Copy it along with your notes.
-- Settings and daily backups are in `~/.config/penguin-notes` (or under `$XDG_CONFIG_HOME`).
+- Settings and daily backups are in a `penguin-notes` folder: in `~/.config` on Linux (or under `$XDG_CONFIG_HOME`), in `%APPDATA%` on Windows and in `~/Library/Application Support` on macOS.
 
 ## Coming from version 0.2
 
