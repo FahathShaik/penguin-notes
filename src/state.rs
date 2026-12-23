@@ -849,7 +849,7 @@ impl State {
 
     pub fn show_in_files(&mut self, tx: &mut Tx) {
         if self.on_disk().is_some_and(|path| tx.reveal_path(path).is_err()) {
-            self.notice = Some("Could not show the note in Files".into());
+            self.notice = Some("Could not show the note's file".into());
         }
     }
 

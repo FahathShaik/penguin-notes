@@ -158,7 +158,7 @@ fn folders(s: &State, t: &Theme) -> Vec<El> {
     let now = row()
         .gap(8.0)
         .items_center()
-        .child(button(t, "show-folder".into(), "Show in Files").on_press(|s: &mut State, tx: &mut Tx| {
+        .child(button(t, "show-folder".into(), crate::SHOW).on_press(|s: &mut State, tx: &mut Tx| {
             let root = s.library.root.clone();
             show_folder(s, tx, &root);
         }))
@@ -176,7 +176,7 @@ fn folders(s: &State, t: &Theme) -> Vec<El> {
         });
         rows.push(setting(t, name(path), row().gap(4.0).items_center().child(open).child(forget)).help(path.display().to_string()));
     }
-    let backups = button(t, "show-backups".into(), "Show in Files").on_press(|s: &mut State, tx: &mut Tx| {
+    let backups = button(t, "show-backups".into(), crate::SHOW).on_press(|s: &mut State, tx: &mut Tx| {
         let folder = s.config.backups(&s.library.root);
         show_folder(s, tx, &folder);
     });

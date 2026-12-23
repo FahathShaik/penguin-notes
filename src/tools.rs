@@ -268,8 +268,17 @@ pub fn looks(s: &State, ink: Color, hover: Color, on: Color, then: fn(&mut State
     ];
     let button = |(key, label, look, drawn): (&'static str, &'static str, Look, El)| {
         let has = md::is_styled(&parsed, &at, look);
-        let button =
-            row().key(key).role("button").label(label).help(label).checked(has).focusable(true).size(34.0, 32.0).center().radius(8.0).cursor(Cursor::Pointer);
+        let button = row()
+            .key(key)
+            .role("button")
+            .label(crate::keyed(label))
+            .help(crate::keyed(label))
+            .checked(has)
+            .focusable(true)
+            .size(34.0, 32.0)
+            .center()
+            .radius(8.0)
+            .cursor(Cursor::Pointer);
         let button = if has { button.fill(on) } else { button.hover(hover) };
         button.child(drawn).on_press(move |s: &mut State, tx: &mut Tx| {
             then(s);
@@ -292,7 +301,17 @@ fn bar(s: &State, t: &Theme, cx: &mut Cx<State>, window: (f32, f32)) -> Option<E
         return None;
     }
     let button = |key: &'static str, label: &'static str, words: El| {
-        let button = row().key(key).role("button").label(label).help(label).focusable(true).h(32.0).min_w(34.0).px(10.0).center().radius(8.0);
+        let button = row()
+            .key(key)
+            .role("button")
+            .label(crate::keyed(label))
+            .help(crate::keyed(label))
+            .focusable(true)
+            .h(32.0)
+            .min_w(34.0)
+            .px(10.0)
+            .center()
+            .radius(8.0);
         button.cursor(Cursor::Pointer).hover(t.hover).child(words.color(t.ink))
     };
     let block = |key, label, name: &'static str, mark: &'static str| {

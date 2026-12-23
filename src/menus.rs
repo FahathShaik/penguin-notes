@@ -68,7 +68,9 @@ pub fn menu_line(t: &Theme) -> El {
 /// A row of a menu of actions, with its icon.
 fn act(t: &Theme, glyph: &'static Icon, label: &'static str, keys: &'static str) -> El {
     let lead = icon(glyph, 18.0).color(t.soft);
-    choice_with(t, Some(lead), format!("item-{label}"), label.into(), plain()).gap(10.0).child(text(keys).font(style(11.5, 450.0, 16.0)).color(t.faint))
+    choice_with(t, Some(lead), format!("item-{label}"), label.into(), plain())
+        .gap(10.0)
+        .child(text(crate::keyed(keys)).font(style(11.5, 450.0, 16.0)).color(t.faint))
 }
 
 /// The row that deletes, which is red and comes last.
@@ -88,7 +90,7 @@ fn delete_row(t: &Theme, label: &'static str, keys: &'static str) -> El {
         .hover(t.danger.alpha(0.1))
         .child(icon(&theme::TRASH, 18.0).color(t.danger))
         .child(text(label).font(style(14.0, 500.0, 20.0)).color(t.danger).grow(1.0))
-        .child(text(keys).font(style(11.5, 450.0, 16.0)).color(t.faint))
+        .child(text(crate::keyed(keys)).font(style(11.5, 450.0, 16.0)).color(t.faint))
 }
 
 /// What can be done with a note, open or in the list.
@@ -98,7 +100,7 @@ fn note_rows(s: &State, t: &Theme, menu: El, path: &Path, open: bool) -> El {
         .child(act(t, &theme::PIN, if pinned { "Unpin" } else { "Pin to the top" }, "").on_press(|s: &mut State| s.toggle_pin()))
         .child(act(t, &theme::FOLDER, "Move to a folder…", "").on_press(palette::ask_folder))
         .child(act(t, &theme::COPY, "Duplicate", "").on_press(|s: &mut State, tx: &mut Tx| s.duplicate(tx)))
-        .child(act(t, &theme::OUT, "Show in Files", "").on_press(|s: &mut State, tx: &mut Tx| s.show_in_files(tx)));
+        .child(act(t, &theme::OUT, crate::SHOW, "").on_press(|s: &mut State, tx: &mut Tx| s.show_in_files(tx)));
     let history = open.then(|| act(t, &theme::CLOCK, "Version history…", "").on_press(|s: &mut State| s.show_history()));
     menu.children(history).child(menu_line(t)).child(delete_row(t, "Delete note", if open { "" } else { "Del" }).on_press(|s: &mut State, tx: &mut Tx| {
         s.trash();
@@ -129,7 +131,7 @@ pub fn folder_menu(s: &State, t: &Theme) -> Option<El> {
     let menu = menu(s, t, Menu::Folder)
         .child(act(t, &theme::NEW_FOLDER, "New folder inside…", "").on_press(move |s: &mut State, _: &mut Tx| s.ask_folder_name(&within, None)))
         .child(act(t, &theme::RENAME, "Rename…", "").on_press(move |s: &mut State, _: &mut Tx| s.ask_folder_name(&above, Some(&old))))
-        .child(act(t, &theme::OUT, "Show in Files", "").on_press(|s: &mut State, tx: &mut Tx| s.show_folder(tx)))
+        .child(act(t, &theme::OUT, crate::SHOW, "").on_press(|s: &mut State, tx: &mut Tx| s.show_folder(tx)))
         .child(menu_line(t));
     Some(menu.child(delete_row(t, "Delete folder", "").on_press(move |s: &mut State, _: &mut Tx| s.ask_drop_folder(&gone))))
 }
@@ -318,7 +320,7 @@ pub fn places_menu(s: &State, t: &Theme, height: f32) -> El {
     list = list.child(add.on_press(|s: &mut State, tx: &mut Tx| s.choose_library(tx)));
     let settings = choice_with(t, Some(icon(&theme::GEAR, 18.0).color(t.soft)), "settings".into(), "Settings".into(), plain())
         .gap(10.0)
-        .child(text("Ctrl ,").font(style(11.5, 450.0, 16.0)).color(t.faint))
+        .child(text(crate::keyed("Ctrl ,")).font(style(11.5, 450.0, 16.0)).color(t.faint))
         .on_press(|s: &mut State| s.show_settings());
     menu(s, t, Menu::Places).w(PLACES).child(list).child(menu_line(t)).child(settings)
 }

@@ -6,8 +6,6 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    outputs:
-      release: ${{ steps.release.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,36 +32,96 @@ jobs:
           desktop-file-validate packaging/*.desktop
           appstreamcli validate --no-net packaging/*.metainfo.xml
           ./scripts/package.sh
-          (cd dist && sha256sum -c SHA256SUMS)
           sudo apt-get install -y ./dist/*.deb
           penguin-notes --version
-      - name: Match the version tag
-        id: release
-        if: github.event_name == 'push' && github.event.created && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
-        run: |
-          [[ "Penguin Notes ${GITHUB_REF_NAME#v}" == "$(penguin-notes --version)" ]] || {
-            echo "The tag $GITHUB_REF_NAME does not match the version in Cargo.toml" >&2
-            exit 1
-          }
-          echo "release=true" >> "$GITHUB_OUTPUT"
-      - name: Save tested release files
-        if: steps.release.outputs.release == 'true'
+      - name: Keep the packages
         uses: actions/upload-artifact@v4
         with:
-          name: release-files
+          name: packages-linux
+          if-no-files-found: error
+          path: dist/
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: windows
+          - os: macos-15
+            name: macos
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Run tests
+        run: cargo test --profile quick --workspace --locked --no-fail-fast
+      - name: Build the packages
+        run: ./scripts/package.sh
+      - name: Install and open the app on Windows
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/*setup.exe
+          Start-Process $setup /VERYSILENT -Wait
+          $program = "$env:LOCALAPPDATA/Programs/Penguin Notes/penguin-notes.exe"
+          $app = Start-Process $program "$PWD\sample-notes" -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$PWD\screen.png")
+          $app.Refresh()
+          if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw "The app did not open a window" }
+      - name: Install and open the app on macOS
+        if: matrix.name == 'macos'
+        run: |
+          hdiutil attach dist/*.dmg
+          cp -R "/Volumes/Penguin Notes/Penguin Notes.app" /Applications/
+          codesign --verify --strict "/Applications/Penguin Notes.app"
+          lipo -archs "/Applications/Penguin Notes.app/Contents/MacOS/penguin-notes"
+          open "/Applications/Penguin Notes.app" --args "$PWD/sample-notes"
+          sleep 15
+          screencapture -x screen.png || true
+          pgrep -x penguin-notes
+      - name: Keep the picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-${{ matrix.name }}
+          path: screen.png
+      - name: Keep the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.name }}
           if-no-files-found: error
           path: dist/
 
   draft:
-    needs: linux
-    if: github.event_name == 'push' && github.event.created && !github.event.deleted && startsWith(github.ref, 'refs/tags/v') && needs.linux.outputs.release == 'true'
+    needs: [linux, desktop]
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: release-files
+          pattern: packages-*
+          merge-multiple: true
       - name: Create a draft with tested packages and generated notes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,6 +132,8 @@ jobs:
             echo "Existing release left unchanged"
             exit 0
           fi
-          sha256sum -c SHA256SUMS
+          # The tag must be the version in Cargo.toml, which names the packages.
+          test -f "penguin-notes_${TAG#v}_amd64.deb"
+          sha256sum penguin-notes* > SHA256SUMS
           gh release create "$TAG" --verify-tag --draft --generate-notes --title "Penguin Notes $TAG" \
             penguin-notes* SHA256SUMS

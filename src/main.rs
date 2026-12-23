@@ -1,5 +1,7 @@
 //! Penguin Notes: the library window and its Markdown editor.
 #![forbid(unsafe_code)]
+// No console window beside the app.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod editor;
 mod find;
@@ -32,12 +34,39 @@ const APP_ID: &str = "io.github.fahathshaik.penguin-notes";
 /// The name of the settings folder, the same as before version 0.3.
 const SETTINGS: &str = "penguin-notes";
 
+/// What the program that shows folders is called.
+const SHOW: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in Files"
+};
+
+/// `words` with the names of keys as this computer has them.
+fn keyed(words: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return words.into();
+    }
+    words.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl Shift ", "⇧⌘").replace("Ctrl+", "⌘").replace("Ctrl ", "⌘")
+}
+
 fn icon_button(t: &Theme, key: &'static str, label: &'static str, glyph: &'static rune::Icon) -> El {
     tool(t, key, label).child(icon(glyph, 18.0).color(t.soft))
 }
 
 fn tool(t: &Theme, key: &'static str, label: &'static str) -> El {
-    row().key(key).role("button").label(label).help(label).focusable(true).size(34.0, 34.0).center().radius(9.0).cursor(Cursor::Pointer).hover(t.hover)
+    row()
+        .key(key)
+        .role("button")
+        .label(keyed(label))
+        .help(keyed(label))
+        .focusable(true)
+        .size(34.0, 34.0)
+        .center()
+        .radius(9.0)
+        .cursor(Cursor::Pointer)
+        .hover(t.hover)
 }
 
 fn word_button(t: &Theme, key: &'static str, label: &'static str) -> El {
@@ -98,7 +127,7 @@ fn said(t: &Theme, size: i64, window: (f32, f32)) -> El {
         .border(1.0, t.line)
         .shadow(8.0, 26.0, t.shade.alpha((t.shade.a * 2.0).min(0.6)))
         .child(text(format!("Text size {size} %")).font(style(14.0, 600.0, 20.0)).color(t.ink))
-        .child(text(more).font(style(13.0, 450.0, 18.0)).color(t.soft));
+        .child(text(keyed(more)).font(style(13.0, 450.0, 18.0)).color(t.soft));
     row().absolute(0.0, window.1 - palette::LINE - 54.0).w_full().justify_center().child(pill)
 }
 
@@ -300,6 +329,9 @@ fn main() {
     if !cfg!(feature = "tooling") && !rune::single_instance(APP_ID) {
         return;
     }
+    // The icon the build script put in the program.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     let settings = AppDirs::new(SETTINGS).map(|dirs| dirs.config().to_owned()).unwrap_or_default();
     let root = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir());
     app(settings, root).run();

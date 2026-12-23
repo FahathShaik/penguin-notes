@@ -23,6 +23,10 @@ rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce
 penguin-core = { path = "core" }
 jiff = "1.1.1"
 
+# Its build script runs on Windows only.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 # Headless screenshots and scripted input: `--snap`, `--script`, `--tree`.
 [features]
 tooling = ["rune/tooling"]

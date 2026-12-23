@@ -330,7 +330,7 @@ impl Window {
     }
 
     fn row(&self, name: &str) -> String {
-        format!("note:{}", self.root.canonicalize().unwrap().join(name).display())
+        format!("note:{}", penguin_core::disk::real(&self.root).unwrap().join(name).display())
     }
 }
 

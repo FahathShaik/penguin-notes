@@ -268,7 +268,7 @@ fn here(s: &State, t: &Theme, high: f32, side: f32) -> El {
         .key("here")
         .role("button")
         .label("Add or format")
-        .help("Add or format (Ctrl+/)")
+        .help(crate::keyed("Add or format (Ctrl+/)"))
         .size(HERE.0, HERE.1)
         .center()
         .radius(7.0)
