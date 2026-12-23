@@ -7,7 +7,8 @@ use crate::{find, page, table, tools};
 use penguin_core::md::{self, Block, Bytes, Change, Look, Parsed};
 use rune::text::{measure, measure_line_metrics};
 use rune::{
-    Color, Cursor, El, InputPress, Key, KeyEvent, LineFill, LineLayout, PointerPress, ScrollPos, Span, TextEdit, TextStyle, Tx, col, el, icon, row, text_input,
+    Color, Cursor, Direction, El, InputPress, Key, KeyEvent, LineFill, LineLayout, PointerPress, ScrollPos, Span, TextEdit, TextStyle, Tx, col, el, icon, row,
+    text_input,
 };
 use std::cell::RefCell;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -16,7 +17,11 @@ use std::rc::Rc;
 pub const FIELD: &str = "editor";
 pub const VIEWPORT: &str = "viewport";
 const STEP: f32 = 24.0;
+/// The space before the words of a quote, where its bar is.
+const QUOTE: f32 = 18.0;
 pub const BOX: f32 = 19.0;
+/// The width of a checkbox with what is around it, that a press may hit.
+const TARGET: f32 = BOX + 12.0;
 const LABEL: f32 = 30.0;
 /// A bullet, with the space before its words.
 const DOT: &str = "•\u{2003}";
@@ -70,13 +75,23 @@ impl Default for Near {
 
 impl Near {
     /// The part to draw first in a note just opened, before it is known what is on screen: all of
-    /// it, or in a long note what is around the caret.
-    pub fn around(edit: &TextEdit) -> Near {
+    /// it, or in a long note what is about `scroll` points down.
+    pub fn around(text: &str, scroll: f32) -> Near {
         const FIRST: usize = 8000;
-        if edit.text.len() <= 2 * FIRST {
+        /// The letters in a line as wide as the page, more or less.
+        const ACROSS: usize = 84;
+        if text.len() <= 2 * FIRST {
             return Near::default();
         }
-        Near { range: edit.focus.saturating_sub(FIRST)..edit.focus + FIRST, len: edit.text.len(), seen: None }
+        let (mut at, mut down) = (0, 0.0);
+        for line in text.split_inclusive('\n') {
+            if down >= scroll {
+                break;
+            }
+            down += line.chars().count().div_ceil(ACROSS) as f32 * theme::BODY_LINE;
+            at += line.len();
+        }
+        Near { range: at.saturating_sub(FIRST)..at + FIRST, len: text.len(), seen: None }
     }
 
     /// The part in the note now `len` long. What was written since moved its end on, and a new line
@@ -119,6 +134,20 @@ pub fn apply(edit: &mut TextEdit, change: Change) {
     edit.set_selection(change.range.start, change.range.end);
     edit.insert(&change.text);
     edit.set_caret(caret);
+}
+
+/// Goes on writing at `at`, which a press on the empty page is nearest to.
+pub fn write_at(s: &mut State, at: Option<usize>, tx: &mut Tx) {
+    let Some(doc) = s.doc.as_mut().filter(|d| !d.deleted) else { return };
+    let end = doc.edit.text.len();
+    let at = at.filter(|&at| doc.edit.text.is_char_boundary(at)).unwrap_or(end);
+    doc.edit.set_caret(at);
+    s.cell = None;
+    tx.focus(FIELD, false);
+    if at < end || !table::under_last(s, tx) {
+        s.moved = Some(None);
+        tx.request_poll();
+    }
 }
 
 /// Gives the selection, or the word at the caret, a look, or takes it away.
@@ -251,7 +280,8 @@ fn on_press(s: &mut State, press: &InputPress, tx: &mut Tx) -> bool {
 /// The tile that shows whether a task is done.
 pub fn tile(t: &Theme, done: bool) -> El {
     let mark = row().center().size(BOX, BOX).radius(5.5);
-    if done { mark.fill(t.edge).child(icon(&theme::CHECK, 14.5).color(t.check)) } else { mark.border(1.6, t.faint) }
+    // Its edge is there from the first frame, while the rest comes in.
+    if done { mark.fill(t.edge).border(1.6, t.edge).child(icon(&theme::CHECK, 14.5).color(t.check)) } else { mark.border(1.6, t.faint) }
 }
 
 /// A task's box. It hangs above its zero-height row, over the task's own line, and its target is
@@ -263,17 +293,17 @@ fn checkbox(t: &Theme, at: usize, done: bool, left: f32) -> El {
         .label("Done")
         .checked(done)
         .center()
-        .size(BOX + 12.0, theme::BODY_LINE)
-        .absolute(left - 6.0, -theme::BODY_LINE)
+        .size(TARGET, theme::BODY_LINE)
+        .absolute(left, -theme::BODY_LINE)
         .cursor(Cursor::Pointer)
         .child(tile(t, done))
         .on_press(move |s: &mut State, tx: &mut Tx| toggle_task(s, at, tx));
     el().w_full().h(0.0).child(target)
 }
 
-/// The button beside the line of the caret, `high` points high: it opens the menu of what can be
+/// The button beside the line of the caret, `high` points high, `x` from the page's left: it opens the menu of what can be
 /// written there.
-fn here(s: &State, t: &Theme, high: f32, side: f32) -> El {
+fn here(s: &State, t: &Theme, high: f32, x: f32) -> El {
     let on = s.menu == Some(Menu::Format);
     let button = row()
         .key("here")
@@ -283,7 +313,7 @@ fn here(s: &State, t: &Theme, high: f32, side: f32) -> El {
         .size(HERE.0, HERE.1)
         .center()
         .radius(7.0)
-        .absolute(-(side.min(34.0)), -(high + HERE.1) / 2.0)
+        .absolute(x, -(high + HERE.1) / 2.0)
         .cursor(Cursor::Pointer)
         .hover(t.hover)
         .child(icon(&theme::PLUS, 18.0).color(if on { t.ink } else { t.faint }));
@@ -296,6 +326,16 @@ fn here(s: &State, t: &Theme, high: f32, side: f32) -> El {
 pub fn struck(label: &str, font: TextStyle, room: f32, t: &Theme) -> Vec<(usize, usize, Option<Color>)> {
     let lines = measure_line_metrics(label, font, Some(room.max(1.0)));
     lines.into_iter().map(|l| (l.range.start, l.range.start + label[l.range].trim_end().len(), Some(t.strike))).collect()
+}
+
+/// Whether the words of a line run from right to left, as Arabic and Hebrew do.
+pub fn rtl(line: &str) -> bool {
+    Direction::of(&line[md::marker(line).1..]) == Some(Direction::Rtl)
+}
+
+/// Lays `item` out from the side where `words` start.
+pub fn sided(item: El, words: &str) -> El {
+    if rtl(words) { item.dir(Direction::Rtl) } else { item }
 }
 
 /// Whether the first line, though ordinary text, is the note's title. Only its look changes.
@@ -326,7 +366,7 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
     let mut tables: Vec<(usize, El)> = Vec::new();
     let mut layouts: Vec<LineLayout> = Vec::with_capacity(parsed.lines.len());
 
-    let mut quote: Option<Bytes> = None;
+    let (mut quotes, mut quote): (Vec<Bytes>, Option<Bytes>) = Default::default();
     for line in &parsed.lines {
         let indent = |first: f32, wrap: f32| LineLayout { first_line_x: first, wrap_x: wrap, nowrap: false };
         // The words of every kind of list start in one column, and its marker ends there.
@@ -339,8 +379,8 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
         let end = source[line.start..].find('\n').map_or(source.len(), |i| line.start + i);
         if line.block == Block::Quote {
             quote.get_or_insert(line.start..end).end = end;
-        } else if let Some(q) = quote.take() {
-            fills.push(LineFill::new(q.start, q.end).left_bar(3.0, t.fill));
+        } else {
+            quotes.extend(quote.take());
         }
         layouts.push(match line.block {
             Block::Text => LineLayout::default(),
@@ -372,13 +412,21 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
             }
             Block::Quote => {
                 hidden.push(line.marker.clone());
-                indent(18.0, 18.0)
+                indent(QUOTE, QUOTE)
             }
             Block::Code => indent(14.0, 14.0),
         });
     }
-    if let Some(q) = quote {
-        fills.push(LineFill::new(q.start, q.end).left_bar(3.0, t.fill));
+    for q in quotes.into_iter().chain(quote) {
+        if !rtl(&source[md::line_at(source, q.start)]) {
+            fills.push(LineFill::new(q.start, q.end).left_bar(3.0, t.fill));
+            continue;
+        }
+        // Rune draws the bar only at the left, so this one hangs from the first line.
+        let lines = |l: &str| measure_line_metrics(&l[md::marker(l).1..], body, Some((wide - QUOTE).max(1.0))).len().max(1);
+        let high = source[q.clone()].split('\n').map(lines).sum::<usize>() as f32 * theme::BODY_LINE - 4.0;
+        let bar = el().size(3.0, high).absolute(wide - 3.0, 2.0 - theme::BODY_LINE).radius(1.5).fill(t.fill);
+        widgets.push((q.start, THIN, el().w_full().h(0.0).child(bar)));
     }
 
     let first = md::line_at(source, 0);
@@ -388,6 +436,7 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
         spans.push(Span::new(0, first.end).size(TITLE.0).weight(TITLE.1));
     }
     let about = row().w_full().h(ABOUT).pt(4.0).items_start().child(page::about(s, t, doc));
+    let about = sided(about, &source[first.clone()]);
     // Under the title. Without one, or with a table there, above the note.
     // A table being typed as Markdown stays so until the caret leaves it.
     let typing = |r: &Bytes| s.cell.is_none() && edit.focused && a == b && r.start <= a && a <= r.end;
@@ -430,7 +479,9 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
     let drawn = s.near.now(source.len());
     for task in &parsed.tasks {
         if drawn.contains(&task.at) {
-            widgets.push((task.at, THIN, checkbox(t, task.at, task.done, task.depth as f32 * STEP)));
+            let left = task.depth as f32 * STEP - (TARGET - BOX) / 2.0;
+            let left = if rtl(&source[md::line_at(source, task.at)]) { wide - left - TARGET } else { left };
+            widgets.push((task.at, THIN, checkbox(t, task.at, task.done, left)));
         }
         if task.done && !task.label.is_empty() {
             // Signs that are hidden have no width, so only plain words are measured.
@@ -478,7 +529,9 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
             Some(l) if l.block == Block::Heading => [TITLE.0, 21.0, 17.5][level.clamp(1, 3) - 1],
             _ => theme::BODY_SIZE,
         };
-        widgets.push((line.start, THIN, here(s, t, size * theme::BODY_LINE / theme::BODY_SIZE, side)));
+        // Before its words.
+        let x = if rtl(&source[line.clone()]) { wide + side.min(34.0) - HERE.0 } else { -side.min(34.0) };
+        widgets.push((line.start, THIN, here(s, t, size * theme::BODY_LINE / theme::BODY_SIZE, x)));
     }
     widgets.sort_by_key(|w| w.0);
 
@@ -522,5 +575,6 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
                 s.menu_here(Menu::Format, (at.x, at.y));
             }
         });
-    col().w_full().children(above).child(field)
+    // Arabic and Hebrew lines start at the right.
+    col().w_full().children(above).child(field.dir_by_paragraph())
 }

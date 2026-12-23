@@ -3,7 +3,7 @@
 use crate::list::place_name;
 use crate::state::{Dialog, Filter, Menu, Naming, State};
 use crate::theme::{self, Theme, style};
-use crate::{editor, find, icon_button, palette, settings, tools, window_buttons};
+use crate::{editor, find, from_left, icon_button, palette, settings, tools, window_buttons};
 use penguin_core::library::Note;
 use rune::{Align, ClipboardContent, Color, Cursor, El, Icon, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text, text_input};
 use std::path::Path;
@@ -58,7 +58,7 @@ fn choice_with(t: &Theme, lead: Option<El>, key: String, label: String, font: Te
         .cursor(Cursor::Pointer)
         .hover(t.hover)
         .children(lead)
-        .child(text(label).font(font).color(t.ink).truncate().grow(1.0))
+        .child(from_left(text(label).font(font).color(t.ink)).grow(1.0))
 }
 
 pub fn menu_line(t: &Theme) -> El {
@@ -250,7 +250,7 @@ fn place(s: &State, t: &Theme, key: &str, glyph: &'static rune::Icon, to: Filter
     let on = s.filter == to;
     let depth = if let Filter::Folder(f) = &to { f.matches('/').count() } else { 0 };
     let font = style(14.0, if on { 600.0 } else { 450.0 }, 20.0);
-    let lead = icon(glyph, 18.0).color(if on { t.accent } else { t.soft });
+    let lead = icon(glyph, 18.0).color(if on || matches!(to, Filter::Folder(_)) { t.accent } else { t.soft });
     let mut item = choice_with(t, Some(lead), key.into(), place_name(&to), font).pl(10.0 + depth as f32 * 18.0).gap(10.0);
     if on {
         item = item.fill(t.pick);
@@ -408,7 +408,10 @@ pub fn dialog(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> Option<El
         foot().child(cancel("Cancel")).child(go)
     };
     let card = match s.dialog.as_ref()? {
-        Dialog::Settings => settings::view(s, t, dark, window),
+        Dialog::Settings { size } => {
+            let scale = *size as f32 / s.config.text_size() as f32;
+            settings::view(s, t, dark, (window.0 / scale, window.1 / scale)).scale(scale)
+        }
         Dialog::Purge { title, .. } => {
             let body = format!("“{title}” and its earlier versions will be removed. This cannot be undone.");
             sheet(t, "Delete this note for good?".into(), body, delete("Delete"))
@@ -448,7 +451,9 @@ pub fn dialog(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> Option<El
 /// The first page: no library has been chosen, or it cannot be opened.
 pub fn welcome(s: &State, t: &Theme, maximized: bool) -> El {
     let choose = dialog_button("choose", "Choose a folder…", t.fill, t.on_fill).h(42.0).px(22.0).radius(12.0);
-    let mut body = col()
+    // It hangs under the button: what is over it stays in place.
+    let notice = s.notice.clone().map(|n| text(n).font(style(13.0, 500.0, 19.0)).color(t.danger).max_w(520.0).wrap());
+    let body = col()
         .w_full()
         .grow(1.0)
         .center()
@@ -458,10 +463,8 @@ pub fn welcome(s: &State, t: &Theme, maximized: bool) -> El {
         .child(text("Penguin Notes").font(style(28.0, 680.0, 36.0)).color(t.ink))
         .child(text("Your notes are plain Markdown files in a folder you choose.").font(style(15.0, 400.0, 23.0)).color(t.soft))
         .child(el().h(8.0))
-        .child(choose.on_press(|s: &mut State, tx: &mut Tx| s.choose_library(tx)));
-    if let Some(notice) = &s.notice {
-        body = body.child(text(notice.clone()).font(style(13.0, 500.0, 19.0)).color(t.danger).max_w(520.0).wrap());
-    }
+        .child(choose.on_press(|s: &mut State, tx: &mut Tx| s.choose_library(tx)))
+        .child(col().h(0.0).items_center().children(notice));
     let bar = row().key("bar").w_full().h(48.0).pr(8.0).gap(2.0).items_center().justify_end().window_drag();
     col().key("page").w_full().h_full().fill(t.paper).child(window_buttons(t, bar, maximized)).child(body)
 }

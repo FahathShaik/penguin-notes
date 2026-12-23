@@ -104,13 +104,23 @@ fn leave(s: &mut State, above: bool, tx: &mut Tx) {
         } else if range.end < doc.edit.text.len() {
             doc.edit.set_caret(range.end + 1);
         } else {
-            // There is no line under it yet.
-            doc.edit.set_caret(range.end);
-            doc.edit.insert("\n");
-            s.edited(tx);
+            under_last(s, tx);
         }
     }
     tx.focus(FIELD, false);
+}
+
+/// Starts a line under the table that ends the note. Returns false when none does.
+pub fn under_last(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(doc) = &mut s.doc else { return false };
+    let end = doc.edit.text.len();
+    let ends = s.cache.get(&doc.edit.text).tables.iter().any(|g| g.range.end == end);
+    if ends {
+        doc.edit.set_caret(end);
+        doc.edit.insert("\n");
+        s.edited(tx);
+    }
+    ends
 }
 
 /// Goes on under the table from the cell being written in. Returns false when there is none.

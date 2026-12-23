@@ -1,8 +1,8 @@
 //! The Settings sheet: rows on cards, each with its control at the right.
 
-use crate::icon_button;
 use crate::state::State;
 use crate::theme::{self, ACCENTS, Theme, style};
+use crate::{from_left, icon_button};
 use rune::tok::motion;
 use rune::{Color, Cursor, El, ScrollSpec, Tx, col, el, row, text};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ fn section(t: &Theme, title: &'static str, rows: Vec<El>) -> El {
 }
 
 fn setting(t: &Theme, label: String, control: El) -> El {
-    row().w_full().h(44.0).gap(12.0).items_center().child(text(label).font(style(14.0, 400.0, 20.0)).color(t.ink).truncate().grow(1.0)).child(control)
+    row().w_full().h(44.0).gap(12.0).items_center().child(from_left(text(label).font(style(14.0, 400.0, 20.0)).color(t.ink)).grow(1.0)).child(control)
 }
 
 fn button(t: &Theme, key: String, label: &'static str) -> El {
