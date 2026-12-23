@@ -32,7 +32,7 @@ Only one Penguin Notes runs at a time, so close the installed app first. Keep ch
 
 - `core/` holds files, Markdown, search and settings. It does not know about windows.
 - `src/` holds the window, drawn with [Rune](https://github.com/anomalyco/rune). Only this part may use Rune's interface. Rune is young, so every Rune crate stays on the same pinned commit.
-- `packaging/` and `scripts/package.sh` make the release files. The script builds those of the system it runs on. CI runs it on Linux, Windows and macOS, then opens the app on Windows and macOS and keeps a picture of it with the run.
+- `packaging/` and `scripts/package.sh` make the release files. The script builds those of the system it runs on. For a release, CI runs it on Linux, Windows and macOS, then opens the app on Windows and macOS and keeps a picture of it with the run.
 
 ## Performance check
 
@@ -51,7 +51,9 @@ To take a picture without opening a window, build with `--features tooling` and 
 
 Only repository admins can create, update or delete version tags. To prepare a release, set the version in `Cargo.toml` and the metainfo file, merge it, then push a matching `vMAJOR.MINOR.PATCH` tag on the tested commit from main. Merging a pull request alone does not create a release.
 
-CI runs the checks, then builds and installs the packages for Linux, Windows and macOS. It then creates a draft GitHub release with them, SHA256SUMS and generated release notes. An existing release is left unchanged.
+A pull request runs the checks only, or nothing when just text changed. It also builds the packages when `packaging/`, `scripts/`, `build.rs`, the toolchain or CI changed. To build them at any time, start the CI workflow by hand on a branch.
+
+For a version tag, CI runs the checks, then builds and installs the packages for Linux, Windows and macOS. It then creates a draft GitHub release with them, SHA256SUMS and generated release notes. An existing release is left unchanged.
 
 The draft also holds `latest.json`, which installed apps read to find an update. `scripts/manifest.sh` signs it with a secret that only version tags can use; `src/update.rs` has the public half. Installed apps offer the release as soon as the draft is published.
 

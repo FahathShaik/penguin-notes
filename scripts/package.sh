@@ -58,10 +58,9 @@ CONTROL
 
 # One program for Apple and Intel processors. It is signed by nobody: that needs a paid Apple account.
 mac() {
-    for target in aarch64-apple-darwin x86_64-apple-darwin; do
-        rustup target add $target
-        MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --locked --target $target
-    done
+    rustup target add aarch64-apple-darwin x86_64-apple-darwin
+    # Both at once, so that neither waits while the other links.
+    MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
     app="$stage/disk/Penguin Notes.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources"
     lipo -create -output "$app/MacOS/$name" target/*-apple-darwin/release/$name
