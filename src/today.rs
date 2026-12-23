@@ -21,6 +21,8 @@ const MOST: usize = 60;
 const GAP: f32 = 12.0;
 /// The height of a note's name over its tasks.
 const NAME: f32 = 27.0;
+/// The height of the line that says what a tile is for.
+const TITLE: f32 = 22.0;
 /// The largest size of the tiles together, and the height below which the screen scrolls.
 const TILES: (f32, f32) = (1120.0, 620.0);
 const LOW: f32 = 370.0;
@@ -107,31 +109,12 @@ impl Today {
         let place = order.iter().position(|&i| i == at)?;
         order.get(if under { place + 1 } else { place.checked_sub(1)? }).copied()
     }
-
-    /// How much is left, in words.
-    fn left(&self) -> String {
-        let open = |today| self.todo.iter().filter(|t| t.today == today && !t.done).count();
-        let (now, later) = (open(true), open(false) + self.more);
-        if self.todo.iter().any(|t| t.today) {
-            let now = if now == 0 { "Done for today".to_owned() } else { format!("{now} for today") };
-            return if later == 0 { format!("{now}.") } else { format!("{now}, {later} for later.") };
-        }
-        match later {
-            0 if self.todo.is_empty() => "Nothing left to do.".into(),
-            0 => "All done.".into(),
-            1 => "One thing to do.".into(),
-            n => format!("{n} things to do."),
-        }
-    }
 }
 
-fn label(t: &Theme, words: &'static str) -> El {
-    text(words).font(style(13.0, 600.0, 18.0)).color(t.soft)
-}
-
-/// What a tile is for, with its icon.
+/// What a tile or a part of it is for, with its icon.
 fn title(t: &Theme, glyph: &'static Icon, words: &'static str) -> El {
-    row().gap(7.0).items_center().child(icon(glyph, 16.0).color(t.accent)).child(label(t, words))
+    let words = text(words).font(style(16.0, 650.0, TITLE).tracking(-0.1)).color(t.ink);
+    row().gap(8.0).items_center().child(icon(glyph, 18.0).color(t.accent)).child(words)
 }
 
 fn tile(t: &Theme, key: &'static str, w: f32, h: Option<f32>) -> El {
@@ -151,21 +134,24 @@ fn open(item: El, path: PathBuf) -> El {
     })
 }
 
-/// What of a task's row its words do not have: its edges, box, arrow and the gaps between them.
-const BESIDE: f32 = 10.0 + editor::BOX + 11.0 + 11.0 + ARROW.0 + 4.0;
-const ARROW: (f32, f32) = (26.0, 23.0);
+/// What of a task's row its words do not have: its edges, box, button and the gaps between them.
+const BESIDE: f32 = 10.0 + editor::BOX + 11.0 + 11.0 + MOVE.0 + 4.0;
+const MOVE: (f32, f32) = (26.0, 23.0);
+/// The most lines of a task: only one as long as a paragraph is cut.
+const LINES: usize = 6;
 
 /// A task in a list `w` wide.
 fn task(t: &Theme, i: usize, item: &Listed, w: f32) -> El {
     let room = w - BESIDE;
     let label = item.todo.label.as_str();
     let font = style(15.0, 400.0, 23.0);
-    let words = text(label).font(font).wrap().max_lines(2).help_when_truncated(label).grow(1.0).min_w(0.0);
+    let words = text(label).font(font).wrap().max_lines(LINES).help_when_truncated(label).grow(1.0).min_w(0.0);
     let words = if item.done { words.color(t.faint).strikes(editor::struck(label, font, room, t)) } else { words.color(t.ink) };
-    let (to, glyph) = if item.today { ("Do it later (T)", &theme::DOWN) } else { ("Do it today (T)", &theme::UP) };
-    let choose = icon_button(t, "choose", to, glyph).key(format!("choose-{i}")).size(ARROW.0, ARROW.1).radius(7.0).group_opacity(0.45, 1.0).tab_index(-1);
+    // The icon of where it goes, seen when the task is pointed at or has the keyboard.
+    let (to, glyph) = if item.today { ("Do it later (T)", &theme::MOON) } else { ("Do it today (T)", &theme::SUN) };
+    let choose = icon_button(t, "choose", to, glyph).key(format!("choose-{i}")).size(MOVE.0, MOVE.1).radius(7.0).group_opacity(0.0, 1.0).tab_index(-1);
     // A done task has none, and keeps its place: its words must not wrap anew.
-    let choose = if item.done { el().size(ARROW.0, ARROW.1) } else { choose.on_press(move |s: &mut State| s.choose(i)) };
+    let choose = if item.done { el().size(MOVE.0, MOVE.1) } else { choose.on_press(move |s: &mut State| s.choose(i)) };
     row()
         .key(format!("todo-{i}"))
         .role("checkbox")
@@ -251,18 +237,19 @@ fn todo(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
     let today = &s.today;
     let tile = tile(t, "todo", w, h).pt(20.0);
     let hint = |words: &'static str| text(words).font(style(14.0, 400.0, 21.0)).color(t.faint).wrap().px(10.0).pt(4.0);
-    let mut list = col().key("todo-list").w_full().px(12.0).pb(12.0).child(title(t, &theme::SUN, "Today").px(10.0));
+    // The headings start in one column with the words of the tasks.
+    let mut list = col().key("todo-list").w_full().px(12.0).pb(12.0).child(title(t, &theme::SUN, "Today").gap(12.0).px(10.0));
     let (now, later) = (section(s, t, true, w - 24.0), section(s, t, false, w - 24.0));
     if now.is_empty() {
         list = list.child(hint(if later.is_empty() {
             "Nothing yet. Tasks you write in any note gather here too."
         } else {
-            "Choose from below with the arrow beside a task."
+            "Point at a task below and press the sun to do it today."
         }));
     }
     list = list.children(now);
     if !later.is_empty() {
-        list = list.child(label(t, "Later").px(10.0).pt(18.0).pb(3.0)).children(later);
+        list = list.child(title(t, &theme::MOON, "Later").gap(12.0).px(10.0).pt(22.0)).children(later);
     }
     if today.more > 0 {
         let words = format!("{} more", today.more);
@@ -285,7 +272,7 @@ fn keep(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
     let title = name(&n.title, ZonedDateTime::now().date());
     let font = style(15.5, 400.0, 24.0);
     // As many lines as fit whole, under a name of one line or two.
-    let fit = |named: f32| h.map_or(3, |h| ((h - 108.0 - 34.0 * named) / 24.0).max(1.0) as usize).min(3);
+    let fit = |named: f32| h.map_or(3, |h| ((h - 90.0 - TITLE - 34.0 * named) / 24.0).max(1.0) as usize).min(3);
     let (named, most) = if fit(2.0) == 3 { (2, 3) } else { (1, fit(1.0)) };
     let said: Vec<El> = match s.today.ending.as_slice() {
         [line] => vec![text(line.clone()).font(font).color(t.soft).w_full().wrap().max_lines(most)],
@@ -331,7 +318,7 @@ fn write(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
 
 fn lately(s: &State, t: &Theme, w: f32, h: Option<f32>) -> El {
     // As many as fit whole.
-    let fit = h.map_or(4, |h| ((h - 20.0 - 26.0 - 46.0) / 32.0).max(1.0) as usize);
+    let fit = h.map_or(4, |h| ((h - 20.0 - TITLE - 8.0 - 46.0) / 32.0).max(1.0) as usize);
     let rows = s.today.lately.iter().take(fit).enumerate().filter_map(|(i, path)| {
         let n = s.library.find(path)?;
         let title = name(&n.title, ZonedDateTime::now().date());
@@ -361,11 +348,10 @@ const HEAD: f32 = BAR + 12.0 + 80.0;
 
 fn head(s: &State, t: &Theme, maximized: bool, pad: f32) -> El {
     let now = ZonedDateTime::now();
-    let left = s.today.left();
     let day = text(now.strftime("%A").to_string()).font(style(48.0, 740.0, 52.0).tracking(-1.7)).color(t.ink);
     // With more than one workspace, which one this is.
     let which = if s.config.recent().len() > 1 { format!("  ·  {}", palette::workspace(&s.library.root)) } else { String::new() };
-    let date = text(format!("{}. {left}{which}", now.strftime("%-d %B %Y"))).font(style(16.0, 400.0, 24.0)).color(t.soft).truncate();
+    let date = text(format!("{}{which}", now.strftime("%-d %B %Y"))).font(style(16.0, 400.0, 24.0)).color(t.soft).truncate();
     let brand = row()
         .gap(9.0)
         .items_center()

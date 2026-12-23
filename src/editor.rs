@@ -56,13 +56,15 @@ const AHEAD: f32 = 1200.0;
 /// The part of the note near the screen, and where the page was when it was found. Only its
 /// checkboxes are drawn: a long note has thousands, and each costs time on every key.
 pub struct Near {
-    pub range: Bytes,
+    range: Bytes,
+    /// How long the note was then.
+    len: usize,
     seen: Option<(f32, f32)>,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { range: 0..usize::MAX, seen: None }
+        Near { range: 0..usize::MAX, len: 0, seen: None }
     }
 }
 
@@ -74,7 +76,13 @@ impl Near {
         if edit.text.len() <= 2 * FIRST {
             return Near::default();
         }
-        Near { range: edit.focus.saturating_sub(FIRST)..edit.focus + FIRST, seen: None }
+        Near { range: edit.focus.saturating_sub(FIRST)..edit.focus + FIRST, len: edit.text.len(), seen: None }
+    }
+
+    /// The part in the note now `len` long. What was written since moved its end on, and a new line
+    /// has its checkbox at once: the page need not scroll for it.
+    fn now(&self, len: usize) -> Bytes {
+        self.range.start..self.range.end.saturating_add(len.saturating_sub(self.len))
     }
 }
 
@@ -92,7 +100,10 @@ pub fn on_scroll(s: &mut State, pos: ScrollPos, tx: &mut Tx) {
         let text = s.doc.as_ref().map_or("", |d| d.edit.text.as_str());
         s.near.range.start = at.filter(|&at| text.is_char_boundary(at)).map_or(0, |at| md::line_at(text, at).start);
     });
-    tx.text_offset_at(FIELD, 10_000.0, pos.viewport[1] + AHEAD, |s: &mut State, at, _| s.near.range.end = at.unwrap_or(usize::MAX));
+    tx.text_offset_at(FIELD, 10_000.0, pos.viewport[1] + AHEAD, |s: &mut State, at, _| {
+        s.near.range.end = at.unwrap_or(usize::MAX);
+        s.near.len = s.doc.as_ref().map_or(0, |d| d.edit.text.len());
+    });
 }
 
 /// Applies `change` as one undo step and leaves the caret where it was in the text.
@@ -416,14 +427,15 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
             hidden.extend(inline.markers.iter().cloned());
         }
     }
+    let drawn = s.near.now(source.len());
     for task in &parsed.tasks {
-        if s.near.range.contains(&task.at) {
+        if drawn.contains(&task.at) {
             widgets.push((task.at, THIN, checkbox(t, task.at, task.done, task.depth as f32 * STEP)));
         }
         if task.done && !task.label.is_empty() {
             // Signs that are hidden have no width, so only plain words are measured.
             let plain = !parsed.inlines.iter().any(|i| task.label.contains(&i.whole.start));
-            if plain && s.near.range.contains(&task.at) {
+            if plain && drawn.contains(&task.at) {
                 let room = wide - task.depth as f32 * STEP - LABEL;
                 let lines = struck(&source[task.label.clone()], body, room, t);
                 strikes.extend(lines.into_iter().map(|l| (task.label.start + l.0, task.label.start + l.1, l.2)));
@@ -496,7 +508,7 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
         .conceal(hidden)
         .replace_ranges(bullets)
         .spans(spans)
-        .text_highlights(s.find.iter().flat_map(|f| find::marks(f, &s.near.range, t)))
+        .text_highlights(s.find.iter().flat_map(|f| find::marks(f, &drawn, t)))
         .on_edit(|s: &mut State| &mut s.doc.as_mut().expect("the editor is drawn only with a note open").edit)
         .on_input_change(|s: &mut State, tx: &mut Tx| {
             tools::text_changed(s);

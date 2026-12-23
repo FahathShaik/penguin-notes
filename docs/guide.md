@@ -17,7 +17,7 @@ Changes made to the files by other apps show up when you come back to the window
 **Today** opens first. It gathers the open tasks of all your notes, the note you wrote last and other recent ones.
 
 - Any `- [ ]` line in a note is a task. Tick it on Today or in its note.
-- The arrow beside a task moves it between **Today** and **Later**. With the keyboard, move with Up and Down, tick with Enter and press **T** to move it.
+- Point at a task and press the moon to leave it for **Later**, or the sun to do it **Today**. With the keyboard, move with Up and Down, tick with Enter and press **T** to move it.
 - **Add a task for today** writes the task into today's note.
 - **Today's note** is a file named after the date, such as `2026-12-23.md`. Start typing on Today to write in it, or press **Ctrl+D**.
 

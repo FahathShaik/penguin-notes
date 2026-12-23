@@ -188,6 +188,35 @@ fn checkboxes_far_down_a_long_note_appear_and_work() {
 }
 
 #[test]
+fn every_task_typed_at_the_end_of_a_note_gets_its_checkbox() {
+    let mut w = Window::open("grow", "Test\n- [ ] Apple");
+    w.caret(16);
+    for word in ["Ball", "Cat", "Dog", "Elephant", "Fish", "Gun", "Hut", "Ice", "Jack"] {
+        w.key(Key::Enter, Mods::NONE);
+        let at = w.text().rfind("- [ ]").unwrap();
+        assert!(w.rt.presented(&format!("task-{at}")).is_some(), "no box beside the line for {word}");
+        w.kind(word);
+        w.settle();
+        assert!(w.rt.presented(&format!("task-{at}")).is_some(), "no box beside {word}");
+    }
+}
+
+#[test]
+fn checkboxes_on_screen_stay_when_the_rest_of_a_long_note_is_deleted() {
+    let text = format!("# T\n{}", "- [ ] item\nsome words\n".repeat(1500));
+    let mut w = Window::open("cut", &text);
+    w.caret(0);
+    w.key(Key::Home, CTRL);
+    w.settle();
+    w.rt.state.doc.as_mut().unwrap().edit.set_selection(4 + 22 * 5, text.len());
+    w.key(Key::Backspace, Mods::NONE);
+    assert_eq!(w.text().matches("- [ ]").count(), 5);
+    for i in 0..5 {
+        assert!(w.rt.presented(&format!("task-{}", 4 + 22 * i)).is_some(), "box {i}");
+    }
+}
+
+#[test]
 fn a_note_is_whole_in_the_first_frame_after_switching_to_it() {
     let long = format!("# Long\n\n{}", "- [ ] item\nwords\n".repeat(60));
     let mut w = Window::open("switching", "# T\n\n- [x] one\n  - [x] nested\n- [ ] two");
@@ -773,6 +802,17 @@ fn a_task_is_chosen_for_today_and_put_off_without_ticking_it() {
     w.settle();
     assert_eq!(chosen(&w, true), ["same"]);
     assert_eq!((w.file().as_str(), w.rt.state.screen()), (text, Screen::Today), "no note was changed or opened");
+}
+
+#[test]
+fn a_task_of_a_few_lines_is_shown_whole_on_today() {
+    let long = "we need to generate only daily basis customer's login and logout details in excel and send them to the operations team";
+    let w = Window::today("today-whole", &format!("T\n- [ ] {long}"));
+    let shown = w.rt.elements().into_iter().find(|e| e.text.as_deref() == Some(long)).expect("the task").rect;
+    let room = shown[2];
+    let lines = rune::text::measure_line_metrics(long, crate::theme::style(15.0, 400.0, 23.0), Some(room)).len();
+    assert!(lines > 2, "{lines} lines");
+    assert!((shown[3] - 23.0 * lines as f32).abs() < 1.0, "{lines} lines in {}", shown[3]);
 }
 
 #[test]
