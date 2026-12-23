@@ -9,7 +9,7 @@ repository = "https://github.com/FahathShaik/penguin-notes"
 
 [package]
 name = "penguin-notes"
-description = "Local Markdown notes and tasks for Linux"
+description = "Local Markdown notes and tasks for Linux, Windows and macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
