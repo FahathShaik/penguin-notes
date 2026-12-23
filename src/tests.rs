@@ -805,6 +805,17 @@ fn a_task_is_chosen_for_today_and_put_off_without_ticking_it() {
 }
 
 #[test]
+fn a_task_of_a_few_lines_is_shown_whole_on_today() {
+    let long = "we need to generate only daily basis customer's login and logout details in excel and send them to the operations team";
+    let w = Window::today("today-whole", &format!("T\n- [ ] {long}"));
+    let shown = w.rt.elements().into_iter().find(|e| e.text.as_deref() == Some(long)).expect("the task").rect;
+    let room = shown[2];
+    let lines = rune::text::measure_line_metrics(long, crate::theme::style(15.0, 400.0, 23.0), Some(room)).len();
+    assert!(lines > 2, "{lines} lines");
+    assert!((shown[3] - 23.0 * lines as f32).abs() < 1.0, "{lines} lines in {}", shown[3]);
+}
+
+#[test]
 fn the_name_of_a_note_stays_over_its_tasks_while_they_scroll() {
     let mut w = Window::today("today-sticky", &format!("Development\n{}", "- [ ] a task\n".repeat(40)));
     let [x, top, width, high] = w.rect("todo-list");
