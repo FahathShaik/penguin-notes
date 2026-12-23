@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/FahathShaik/penguin-notes/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://fahathshaik.github.io/penguin-notes/">Website</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="https://github.com/FahathShaik/penguin-notes/discussions">Discussions</a>
 </p>

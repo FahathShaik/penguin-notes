@@ -34,6 +34,10 @@ Only one Penguin Notes runs at a time, so close the installed app first. Keep ch
 - `src/` holds the window, drawn with [Rune](https://github.com/anomalyco/rune). Only this part may use Rune's interface. Rune is young, so every Rune crate stays on the same pinned commit.
 - `packaging/` and `scripts/package.sh` make the release files. The script builds those of the system it runs on. For a release, CI runs it on Linux, Windows and macOS, then opens the app on Windows and macOS and keeps a picture of it with the run.
 
+## Website
+
+`site/` holds the [website](https://fahathshaik.github.io/penguin-notes/). `python3 site/build.py` builds it into `target/site/`, with `docs/guide.md` as its second page and links to the newest release. It needs a signed-in `gh`. To look at it, run `python3 -m http.server -d target/site`. GitHub publishes it after a merge to main and after each release.
+
 ## Performance check
 
 Measure on made-up notes when a change touches typing, search or loading:

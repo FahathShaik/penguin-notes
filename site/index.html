@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penguin Notes: a fast Markdown notes and tasks app for Linux, Windows and macOS</title>
+<meta name="description" content="Penguin Notes is a free, open source notes and tasks app for Linux, Windows and macOS. Your notes are plain Markdown files in a folder you choose, with no account.">
+<link rel="canonical" href="{{url}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Penguin Notes">
+<meta property="og:title" content="Penguin Notes: notes and tasks, in plain files you keep">
+<meta property="og:description" content="A fast, free and open source app for Linux, Windows and macOS. Your notes are Markdown files in a folder you choose.">
+<meta property="og:url" content="{{url}}">
+<meta property="og:image" content="{{url}}media/card.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The Penguin Notes icon beside the app's Today page">
+<meta name="twitter:card" content="summary_large_image">
+{{head}}
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Penguin Notes","description":"A fast, local-first Markdown notes and tasks app.","url":"{{url}}","image":"{{url}}media/card.jpg","screenshot":"{{url}}media/look-light-apricot.webp","applicationCategory":"ProductivityApplication","operatingSystem":"Linux, Windows 10, Windows 11, macOS 13","softwareVersion":"{{version}}","downloadUrl":"{{repo}}/releases/latest","license":"{{repo}}/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"sameAs":"{{repo}}"}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="wrap top">
+  <a class="name" href="./"><img src="media/icon.svg" width="32" height="32" alt="">Penguin Notes</a>
+  <nav aria-label="Main">
+    <a href="guide/">Guide</a>
+    <a href="{{repo}}">GitHub</a>
+    <a class="strong" href="#download">Download</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="wrap hero">
+  <h1>Notes and tasks, in plain files you keep.</h1>
+  <div class="lead">
+    <p>Penguin Notes is a fast app for Linux, Windows and macOS. Everything you write is a Markdown file in a folder you choose. No account needed.</p>
+    <p class="get"><a class="button" id="get" href="#download"
+      data-linux="{{deb}}" data-windows="{{setup}}" data-macos="{{dmg}}">Download for free</a></p>
+    <p class="small" id="get-note">Version {{version}} for <a href="#linux">Linux</a>, <a href="#windows">Windows</a> and <a href="#macos">macOS</a></p>
+  </div>
+</section>
+
+<section class="wrap" aria-label="Launch film">
+  <div class="film">
+    <video id="film" controls playsinline preload="none" poster="media/film.webp" width="1280" height="720" src="media/film.mp4" aria-label="Penguin Notes launch film, with music and no speech"></video>
+    <button id="play" type="button" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg><span>Play the film, 32 seconds</span></button>
+  </div>
+</section>
+
+<section class="wrap row">
+  <div>
+    <h2>Start with today.</h2>
+    <p>Today gathers the open tasks from all your notes, beside the note you wrote last. Pick what you will do now and leave the rest for later.</p>
+    <p>Tick a task here or in its note. It is the same line in the same file.</p>
+  </div>
+  {{clip:today|A task is typed into Today, then another one is ticked off}}
+</section>
+
+<section class="wrap row">
+  <div>
+    <h2>Type, and it takes shape.</h2>
+    <p>Bold words, lists, tags and checkboxes show as you write, and the Markdown signs stay out of sight.</p>
+    <p>Press <kbd>/</kbd> for a table, heading or code block. <kbd>Tab</kbd> takes you through the cells and adds a row at the end.</p>
+  </div>
+  {{clip:write|A note is written with a tag, two tasks and a table}}
+</section>
+
+<section class="wrap row">
+  <div>
+    <h2>Find it from a word or two.</h2>
+    <p>Press <kbd>Ctrl</kbd> <kbd>K</kbd> and type what you remember, in any order. You see the line that holds the words, and the note opens right there.</p>
+    <p>The same line runs commands, so your hands can stay on the keyboard.</p>
+  </div>
+  {{clip:find|A search for the words early tram opens the note at that line}}
+</section>
+
+<section class="wrap twice">
+  <div class="head">
+    <h2>One note, seen twice.</h2>
+    <p>First in Penguin Notes, then as the file in your folder. Open it in any text editor or keep the folder in Git. If you ever stop using the app, your notes are already where you need them.</p>
+  </div>
+  <div class="pair">
+    <figure>
+      <picture data-pic="page"><source srcset="media/page-dark.webp" media="(prefers-color-scheme: dark)"><img src="media/page-light.webp" width="1416" height="918" loading="lazy" alt="A trip plan in Penguin Notes with a tag, ticked tasks, a table and a quote"></picture>
+    </figure>
+    <figure class="file">
+      <figcaption>Work/Trips/Lisbon long weekend.md</figcaption>
+      <pre><code>{{note}}</code></pre>
+    </figure>
+  </div>
+  <dl class="safe">
+    <div><dt>Saved as you type</dt><dd>Close the app whenever you like. There is no save button to remember.</dd></div>
+    <div><dt>50 earlier versions</dt><dd>Open any of them from the note's menu, as a new note.</dd></div>
+    <div><dt>14 daily backups</dt><dd>ZIP archives on your computer. Keep one more copy somewhere else too.</dd></div>
+    <div><dt>Deleted, not gone</dt><dd>Recently Deleted keeps a note until you remove it for good.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap look">
+  <div class="head">
+    <h2>Pick a colour. This page wears it too.</h2>
+    <form id="look" hidden>
+      <fieldset class="modes"><legend>Theme</legend>
+        <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+        <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+      </fieldset>
+      <fieldset class="inks"><legend>Colour</legend>
+        <label title="Apricot"><input type="radio" name="accent" value="apricot" checked><span>Apricot</span></label>
+        <label title="Citron"><input type="radio" name="accent" value="citron"><span>Citron</span></label>
+        <label title="Coral"><input type="radio" name="accent" value="coral"><span>Coral</span></label>
+        <label title="Mint"><input type="radio" name="accent" value="mint"><span>Mint</span></label>
+        <label title="Glacier"><input type="radio" name="accent" value="glacier"><span>Glacier</span></label>
+        <label title="Yellow"><input type="radio" name="accent" value="yellow"><span>Yellow</span></label>
+      </fieldset>
+    </form>
+  </div>
+  <picture data-pic="look"><source srcset="media/look-dark-apricot.webp" media="(prefers-color-scheme: dark)"><img src="media/look-light-apricot.webp" width="1416" height="918" loading="lazy" alt="The Today page of Penguin Notes in the chosen theme and colour"></picture>
+</section>
+
+<section class="wrap download" id="download">
+  <div class="head">
+    <h2>Download Penguin Notes</h2>
+    <p>Version {{version}}. Free and open source under the MIT license.</p>
+  </div>
+  <div class="systems">
+    <article id="linux">
+      <h3>Linux</h3>
+      <p>Ubuntu 24.04 or newer. Open the file with your software installer.</p>
+      <p><a class="button" href="{{deb}}">Download .deb</a> <span class="small">{{deb_size}}</span></p>
+      <p class="small">Another distribution? Take the <a href="{{tar}}">.tar.gz</a> ({{tar_size}}, x86-64, glibc 2.39 or newer), extract it and run <code>cp -r bin share ~/.local/</code> in its folder.</p>
+    </article>
+    <article id="windows">
+      <h3>Windows</h3>
+      <p>Windows 10 or 11, 64-bit.</p>
+      <p><a class="button" href="{{setup}}">Download setup.exe</a> <span class="small">{{setup_size}}</span></p>
+      <p class="small">The app is not signed yet, so Windows warns you the first time. Choose <b>More info</b>, then <b>Run anyway</b>. There is also a <a href="{{zip}}">.zip</a> ({{zip_size}}) that needs no installing.</p>
+    </article>
+    <article id="macos">
+      <h3>macOS</h3>
+      <p>macOS 13 or newer, on Apple and Intel.</p>
+      <p><a class="button" href="{{dmg}}">Download .dmg</a> <span class="small">{{dmg_size}}</span></p>
+      <p class="small">The app is not signed yet, so macOS stops it the first time. Try to open it once, then go to <b>System Settings → Privacy &amp; Security</b> and choose <b>Open Anyway</b>.</p>
+    </article>
+  </div>
+  <p class="small after">Check a download against <a href="{{sums}}">SHA256SUMS</a>. Penguin Notes is young: images and links between notes are <a href="guide/#not-available-yet">not available yet</a>.</p>
+</section>
+</main>
+{{footer}}
+</body>
+</html>
