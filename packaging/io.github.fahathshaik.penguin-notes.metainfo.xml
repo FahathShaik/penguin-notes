@@ -14,11 +14,12 @@
       Your notes stay in a plain folder on disk with no account or cloud lock-in.
     </p>
     <ul>
-      <li>A Today page with your open tasks and the notes you wrote last</li>
+      <li>A Today page with your open tasks, each on its day, and the notes you wrote last</li>
+      <li>A calendar of your tasks and daily notes, with reminders while the app is open</li>
       <li>Headings, checklists, quotes, tags, links, code and tables formatted as you write</li>
       <li>Search that takes words in any order and shows the line that holds them</li>
       <li>Folders, tags and separate workspaces</li>
-      <li>Version history, daily backups and Recently Deleted</li>
+      <li>Version history, daily backups and a Trash</li>
       <li>Light and dark themes with an accent colour of your choice</li>
     </ul>
   </description>

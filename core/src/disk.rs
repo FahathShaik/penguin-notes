@@ -55,7 +55,7 @@ pub fn to_disk(raw: &str, edited: &str) -> String {
 }
 
 /// Replaces `path` in one step, so a crash leaves either the old file or the new one.
-pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
+pub fn atomic_write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -65,7 +65,7 @@ pub fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
         if let Ok(meta) = fs::metadata(path) {
             file.set_permissions(meta.permissions())?;
         }
-        file.write_all(contents.as_bytes())?;
+        file.write_all(contents.as_ref())?;
         file.sync_all()?;
         fs::rename(&temp, path)
     })();
@@ -115,6 +115,9 @@ pub enum Saved {
     /// The file changed on disk since it was opened, so the edit went to this new file.
     Copy(PathBuf),
 }
+
+/// What the name of such a file ends in.
+pub const LOCAL_COPY: &str = " (local copy)";
 
 /// A file as it was opened: what a save compares against.
 pub struct File {
@@ -169,7 +172,7 @@ impl File {
         };
         if conflict {
             let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
-            self.path = unique(self.path.with_file_name(format!("{stem} (local copy).md")));
+            self.path = unique(self.path.with_file_name(format!("{stem}{LOCAL_COPY}.md")));
             // The note's folder may have gone with it.
             fs::create_dir_all(self.path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
         } else if self.raw.is_some() {

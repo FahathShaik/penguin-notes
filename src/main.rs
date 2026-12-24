@@ -3,15 +3,20 @@
 // No console window beside the app.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod calendar;
 mod editor;
 mod find;
 mod list;
 mod menus;
 mod page;
 mod palette;
+mod picture;
+mod remind;
 mod settings;
+mod side;
 mod state;
 mod table;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -21,16 +26,21 @@ mod update;
 
 use penguin_core::config::{Config, TEXT_SIZES};
 use rune::dirs::AppDirs;
-use rune::{App, AppSpec, CloseResponse, Cursor, Cx, El, FontSmoothing, Key, KeyEvent, QuitResponse, Titlebar, Tx, WindowGeometry, col, icon, row, text};
+use rune::{
+    App, AppSpec, CloseResponse, Cursor, Cx, El, FontSmoothing, Key, KeyEvent, Mods, PointerButton, QuitResponse, Titlebar, Tx, WindowGeometry, col, icon, row,
+    text,
+};
 use state::{Dialog, Filter, Menu, Screen, State};
 use std::path::PathBuf;
 use theme::{Theme, style};
 
 const SIZE: (f32, f32) = (1180.0, 765.0);
 const MIN_SIZE: (f32, f32) = (680.0, 480.0);
-/// Below this width margins are smaller and the tiles of Today stack.
+/// Below this width margins are smaller, the tiles of Today stack and the list has no sidebar.
 const NARROW: f32 = 760.0;
 const SEARCH: &str = "search";
+/// How far what scrolls fades out at an edge with more under it.
+const FADE: f32 = 18.0;
 const APP_ID: &str = "io.github.fahathshaik.penguin-notes";
 /// The name of the settings folder.
 const SETTINGS: &str = "penguin-notes";
@@ -90,6 +100,28 @@ fn word_button(t: &Theme, key: &'static str, label: &'static str) -> El {
         .child(text(label).font(style(13.0, 550.0, 18.0)).color(t.soft))
 }
 
+/// The way to the screen with every note, and with the sidebar that goes to all other places.
+fn all_notes(t: &Theme, keys: &'static str) -> El {
+    row()
+        .key("all-notes")
+        .role("button")
+        .label("All notes")
+        .help(keyed(keys))
+        .focusable(true)
+        .h(32.0)
+        .pl(9.0)
+        .pr(12.0)
+        .gap(7.0)
+        .items_center()
+        .radius(9.0)
+        .cursor(Cursor::Pointer)
+        .fill(t.hover)
+        .hover(t.track)
+        .child(icon(&theme::BULLETS, 17.0).color(t.soft))
+        .child(text("All notes").font(style(13.5, 550.0, 18.0)).color(t.ink))
+        .on_press(|s: &mut State, tx: &mut Tx| s.go_browse(Filter::All, tx))
+}
+
 fn window_buttons(t: &Theme, bar: El, maximized: bool) -> El {
     let (size, glyph) = if maximized { ("Restore the window", &theme::UNMAXIMIZE) } else { ("Maximize", &theme::MAXIMIZE) };
     bar.child(icon_button(t, "minimize", "Minimize", &theme::MINIMIZE).tab_index(-1).on_press(|_: &mut State, tx: &mut Tx| tx.minimize()))
@@ -105,6 +137,10 @@ fn window_buttons(t: &Theme, bar: El, maximized: bool) -> El {
 fn notice(s: &State, t: &Theme) -> El {
     let words = text(s.notice.clone().unwrap_or_default()).font(style(13.0, 500.0, 18.0)).color(t.ink).truncate();
     let line = row().min_w(0.0).gap(6.0).items_center().child(words);
+    if s.can_show() {
+        let show = word_button(t, "show-added", "Show").h(28.0).fill(t.hover);
+        return line.child(show.on_press(|s: &mut State, tx: &mut Tx| s.show_added(tx)));
+    }
     if !s.can_undo() {
         return line;
     }
@@ -151,30 +187,44 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let window = cx.window_size();
     let narrow = window.0 < NARROW;
-    let root = col().key("root").w_full().h_full().fill(t.canvas);
+    let root = col().key("root").w_full().h_full().fill(t.canvas).on_button(|s: &mut State, button, tx: &mut Tx| {
+        let back = button == PointerButton::Back && s.has_library();
+        if back {
+            s.step_back(tx);
+        }
+        back
+    });
     let maximized = cx.is_maximized();
     if !s.has_library() {
         return root.child(menus::welcome(s, t, maximized));
     }
+    // The places notes are found are beside the list, which has the rest of the window.
+    let sidebar = s.screen() == Screen::Browse && !narrow;
+    let room = if sidebar { window.0 - side::WIDTH } else { window.0 };
+    // The field at the bottom keeps to the margins of what is over it.
+    let snug = narrow || sidebar;
     let screen = match s.screen() {
-        Screen::Today => today::view(s, t, maximized, window, narrow),
+        Screen::Today => today::view(s, t, dark, maximized, window, narrow),
         Screen::Page => page::view(s, t, maximized, window.0, narrow),
-        Screen::Browse => list::view(s, t, maximized, window),
+        Screen::Browse => list::view(s, t, maximized, (room, window.1), narrow),
     };
     let ground = if s.screen() == Screen::Today { t.canvas } else { t.paper };
-    let root =
-        root.child(screen).child(find::view(s, t, narrow).unwrap_or_else(|| palette::line(t, narrow)).fill(ground)).children(tools::view(s, t, cx, window));
+    let line = find::view(s, t, room, snug).unwrap_or_else(|| palette::line(s, t, room, snug));
+    let main = col().key("main").grow(1.0).min_w(0.0).h_full().fill(ground).child(screen).child(line);
+    let body = row().w_full().grow(1.0).min_h(0.0).children(sidebar.then(|| side::view(s, t))).child(main);
+    let root = root.child(body).children(tools::view(s, t, cx, window));
     let root = match s.menu {
         Some(Menu::Note) => root.children(menus::note_menu(s, t)),
         Some(Menu::Row) => root.children(menus::row_menu(s, t)),
         Some(Menu::Folder) => root.children(menus::folder_menu(s, t)),
         Some(Menu::Format) => root.children(menus::format_menu(s, t, cx.window_layout("here"), window.1)),
-        Some(Menu::Places) => root.child(menus::places_menu(s, t, window.1)),
+        Some(Menu::Places) => root.child(side::places_menu(s, t, window.1)),
+        Some(Menu::Workspace) => root.child(side::workspace_menu(s, t)),
         None => root,
     };
     // The settings show the size themselves.
     let root = root.children(s.said.filter(|_| s.dialog.is_none()).map(|(size, _)| said(t, size, window)));
-    let root = root.children(palette::view(s, t, window, narrow));
+    let root = root.children(palette::view(s, t, (room, window.1), snug));
     root.children(menus::dialog(s, t, dark, window))
 }
 
@@ -196,6 +246,12 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         palette::toggle(s);
         return true;
     }
+    // On a Mac, Option with an arrow moves by words.
+    let back = if cfg!(target_os = "macos") { key.is_command('[') } else { key.key == Key::Left && key.mods == Mods { alt: true, ..Mods::NONE } };
+    if back || key.key == Key::BrowserBack {
+        s.step_back(tx);
+        return true;
+    }
     if s.palette.is_some() {
         return false;
     }
@@ -206,7 +262,7 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else if key.is_command('f') && s.doc.is_some() && !key.mods.shift {
         find::open(s, tx);
     } else if key.is_command('f') {
-        if s.screen() != Screen::Browse {
+        if s.screen() != Screen::Browse || s.filter == Filter::Calendar {
             s.go_browse(Filter::All, tx);
         }
         tx.focus(SEARCH, false);
@@ -229,6 +285,11 @@ fn shortcuts(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             s.back(tx);
         }
     } else if s.screen() == Screen::Browse && s.query.focused && s.menu.is_none() && key.key == Key::Enter {
+        if s.filter == Filter::Tasks {
+            // To the first task, which the next key can tick.
+            list::first(s).into_iter().for_each(|task| tx.focus(task, true));
+            return true;
+        }
         let first = s.shown().next().map(|(_, n)| n.path.clone());
         if let Some(path) = first {
             let query = s.query.text.clone();
@@ -244,6 +305,7 @@ fn resized(s: &mut State, g: WindowGeometry, _: &mut Tx) -> bool {
     let side = |pixels: u32| (f64::from(pixels) / g.scale_factor) as f32;
     let size = (!g.maximized && !g.full_screen && g.physical_size.0 > 0).then(|| (side(g.physical_size.0), side(g.physical_size.1)));
     s.config.set_window(size, g.maximized);
+    s.fold_places();
     false
 }
 
@@ -268,6 +330,8 @@ fn app(settings: PathBuf, root: Option<PathBuf>) -> App<State> {
             ("light", |s: &mut State| s.config.set_dark(Some(false))),
             ("page", scene_page),
             ("browse", |s: &mut State| s.show_browse(Filter::All)),
+            ("tasks", |s: &mut State| s.show_browse(Filter::Tasks)),
+            ("calendar", |s: &mut State| s.show_browse(Filter::Calendar)),
             ("palette", palette::toggle),
             ("slash", |s: &mut State| {
                 scene_page(s);
@@ -301,6 +365,11 @@ fn app(settings: PathBuf, root: Option<PathBuf>) -> App<State> {
                 scene_page(s);
                 s.show_history();
             }),
+            ("workspaces", |s: &mut State| {
+                s.show_browse(Filter::All);
+                s.menu = Some(Menu::Workspace);
+            }),
+            ("bin", |s: &mut State| s.show_browse(Filter::Trash)),
             ("trash", |s: &mut State| {
                 s.show_browse(Filter::Trash);
                 let first = s.shown().next().map(|(_, n)| n.path.clone());
@@ -348,5 +417,7 @@ fn main() {
     rune::set_app_icon_resource(1);
     let settings = AppDirs::new(SETTINGS).map(|dirs| dirs.config().to_owned()).unwrap_or_default();
     let root = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir());
-    app(settings, root).run();
+    let app = app(settings, root);
+    remind::listen(app.handle());
+    app.run();
 }

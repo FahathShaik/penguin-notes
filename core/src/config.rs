@@ -28,7 +28,7 @@ impl Config {
 
     pub fn save(&self) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
-        atomic_write(&self.dir.join("state.json"), &Value::Object(self.state.clone()).to_string())
+        atomic_write(&self.dir.join("state.json"), Value::Object(self.state.clone()).to_string())
     }
 
     /// The library opened last.
@@ -102,6 +102,15 @@ impl Config {
 
     pub fn set_updates(&mut self, on: bool) {
         self.state.insert("updates".into(), json!(on));
+    }
+
+    /// Whether a task with a time is said on the desktop when it is due.
+    pub fn reminders(&self) -> bool {
+        self.state.get("reminders").and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    pub fn set_reminders(&mut self, on: bool) {
+        self.state.insert("reminders".into(), json!(on));
     }
 
     /// The size of everything in the window, in percent of what the desktop asks for.

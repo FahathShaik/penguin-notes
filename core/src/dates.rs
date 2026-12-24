@@ -11,7 +11,7 @@ pub struct Named {
     pub text: String,
 }
 
-const DAYS: [(&str, Weekday); 7] = [
+pub(crate) const DAYS: [(&str, Weekday); 7] = [
     ("Monday", Weekday::Monday),
     ("Tuesday", Weekday::Tuesday),
     ("Wednesday", Weekday::Wednesday),
@@ -21,15 +21,18 @@ const DAYS: [(&str, Weekday); 7] = [
     ("Sunday", Weekday::Sunday),
 ];
 
+pub(crate) const MONTHS: [&str; 12] =
+    ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
 /// The time of day, as "8:07 AM".
 pub const TIME: &str = "%-I:%M %p";
 
-fn written(day: Date) -> String {
+pub(crate) fn written(day: Date) -> String {
     day.strftime("%a, %-d %b %Y").to_string()
 }
 
 /// The next day with this number, today included.
-fn next_numbered(today: Date, number: i8) -> Option<Date> {
+pub(crate) fn next_numbered(today: Date, number: i8) -> Option<Date> {
     let first = today.first_of_month();
     let days = (0..12).filter_map(|n| first.checked_add(n.months()).ok()).filter(|m| number <= m.days_in_month());
     days.filter_map(|m| m.with().day(number).build().ok()).find(|d| *d >= today)

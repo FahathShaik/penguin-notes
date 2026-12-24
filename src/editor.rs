@@ -3,12 +3,12 @@
 
 use crate::state::{Menu, State};
 use crate::theme::{self, Theme, style};
-use crate::{find, page, table, tools};
+use crate::{find, page, picture, table, tools};
 use penguin_core::md::{self, Block, Bytes, Change, Look, Parsed};
 use rune::text::{measure, measure_line_metrics};
 use rune::{
-    Color, Cursor, Direction, El, InputPress, Key, KeyEvent, LineFill, LineLayout, PointerPress, ScrollPos, Span, TextEdit, TextStyle, Tx, col, el, icon, row,
-    text_input,
+    ClipboardContent, Color, Cursor, Direction, El, InputPress, Key, KeyEvent, LineFill, LineLayout, Link, PointerPress, ScrollPos, Span, TextEdit, TextStyle,
+    Tx, col, el, icon, row, text_input,
 };
 use std::cell::RefCell;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -194,7 +194,7 @@ pub fn toggle_task(s: &mut State, at: usize, tx: &mut Tx) {
 
 /// Keys with a meaning of their own in Markdown. Returns whether the key was used.
 fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if tools::on_key(s, key, tx) {
+    if tools::on_key(s, key, tx) || picture::on_key(s, key, tx) {
         return true;
     }
     if let Some(look) = look_of(key) {
@@ -257,24 +257,31 @@ fn joins_table(cache: &Cache, edit: &TextEdit, key: &Key) -> bool {
     })
 }
 
-/// Ctrl+click opens a link; a plain click places the caret in it.
+/// What a link of the page is called: where it starts.
+const LINK: &str = "link-";
+
+/// Opens the address or the tag that starts at `at`.
+fn follow(s: &mut State, at: usize, tx: &mut Tx) {
+    let Some(doc) = &s.doc else { return };
+    let source = doc.edit.text.as_str();
+    let parsed = s.cache.get(source);
+    if let Some((_, url)) = parsed.links.iter().find(|l| l.0.start == at) {
+        if tx.open_url(url).is_err() {
+            s.notice = Some("Could not open the link".into());
+        }
+    } else if let Some((tag, _)) = parsed.looks.iter().find(|l| l.0.start == at && l.1 == Look::Tag) {
+        let tag = source[tag.start + 1..tag.end].to_lowercase();
+        s.go_tag(tag, tx);
+    }
+}
+
+/// A press beside a link places the caret. On a table's place it goes on in the table.
 fn on_press(s: &mut State, press: &InputPress, tx: &mut Tx) -> bool {
     if !press.mods().cmd {
         s.moved = Some(None);
         tx.request_poll();
-        return false;
     }
-    let (Some(doc), Some(at)) = (&s.doc, press.glyph_offset()) else { return false };
-    let source = doc.edit.text.as_str();
-    let parsed = s.cache.get(source);
-    let link = parsed.inlines.iter().map(|i| i.whole.clone()).find(|w| w.contains(&at) && source[w.clone()].starts_with('['));
-    let Some((_, url)) = link.and_then(|w| source[w].rsplit_once("](")) else { return false };
-    let url = url.trim_end_matches(')');
-    let web = url.starts_with("https://") || url.starts_with("http://");
-    if web && tx.open_url(url).is_err() {
-        s.notice = Some("Could not open the link".into());
-    }
-    web
+    false
 }
 
 /// The tile that shows whether a task is done.
@@ -343,6 +350,28 @@ fn plain_title(source: &str, parsed: &Parsed) -> bool {
     let line = &source[md::line_at(source, 0)];
     let special = line.trim().is_empty() || line.starts_with(['#', '|', '!', '`']) || line.chars().count() > TITLE_LENGTH;
     !special && parsed.lines.first().is_some_and(|l| l.block == Block::Text) && !parsed.tables.iter().any(|g| g.range.start == 0)
+}
+
+/// Where `ranges`, in order, are in the text as it is drawn: without what is `hidden`, and with the
+/// other signs that some of it is drawn as. Rune moves the look of words so, but not their links.
+fn as_drawn(ranges: &[Bytes], hidden: &[Bytes], signs: &[(Bytes, &str)]) -> Vec<Bytes> {
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    let mut gone: Vec<(Bytes, usize)> = hidden.iter().map(|h| (h.clone(), 0)).collect();
+    gone.extend(signs.iter().map(|(r, sign)| (r.clone(), sign.len())));
+    gone.sort_unstable_by_key(|g| g.0.start);
+    let (mut next, mut past, mut less) = (0, 0, 0isize);
+    let mut place = |at: usize| {
+        while let Some((r, sign)) = gone.get(next).filter(|g| g.0.end <= at) {
+            // They can overlap, as the signs in a table do that is hidden as a whole.
+            less += (r.end.max(past) - r.start.max(past)) as isize - *sign as isize;
+            past = past.max(r.end);
+            next += 1;
+        }
+        at.saturating_add_signed(-less)
+    };
+    ranges.iter().map(|r| place(r.start)..place(r.end)).collect()
 }
 
 /// The note, `wide` points wide, with `side` points free beside it.
@@ -463,7 +492,13 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
             Look::Mark => Span { bg: Some(t.fill.alpha(0.4)), bg_pad: 2.0, ..span },
             Look::Code => Span { bg: Some(t.code), bg_pad: 3.0, ..span.mono().size(14.0) },
             Look::CodeBlock => span.mono().size(14.0),
-            Look::Link => span.color(t.accent),
+            Look::Link => {
+                let span = span.color(t.accent);
+                let leads = parsed.links.binary_search_by_key(&range.start, |l| l.0.start).is_ok();
+                let task = parsed.tasks[..parsed.tasks.partition_point(|k| k.at <= range.start)].last();
+                let done = task.is_some_and(|k| k.done && k.label.contains(&range.start));
+                if leads { span.underline(if done { t.strike } else { t.accent.alpha(0.45) }) } else { span }
+            }
             Look::Tag => Span { bg: Some(t.tint), bg_pad: 2.0, ..span.color(t.accent).weight(500.0) },
         });
     }
@@ -505,6 +540,25 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
             spans.push(Span::new(close.start, close.end).color(t.faint));
         }
     }
+    // More than one on a line are under each other.
+    let mut under: Option<(usize, f32, El)> = None;
+    let mut marked = false;
+    for picture in &picture::shown(s, &parsed) {
+        let line = md::line_at(source, picture.range.start);
+        hidden.push(if picture.alone { line.clone() } else { picture.range.clone() });
+        let (_, down, pictures) = match under.take() {
+            Some(same) if same.0 == line.end => same,
+            other => {
+                widgets.extend(other);
+                (line.end, 0.0, el().w_full().h_full())
+            }
+        };
+        let (down, child) = picture::view(s, t, picture, wide, down);
+        marked |= picture.alone && line.start <= edit.focus && edit.focus <= line.end;
+        // Under the last of its line's rows, and after a checkbox there.
+        under = Some((line.end, down, pictures.child(child)));
+    }
+    widgets.extend(under);
     for grid in &parsed.tables {
         if typing(&grid.range) {
             spans.push(Span::new(grid.range.start, grid.range.end).mono().size(14.0));
@@ -521,7 +575,7 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
         }
     }
     let hidden_there = parsed.tables.iter().any(|g| g.range.start <= edit.focus && edit.focus <= g.range.end);
-    if !doc.deleted && s.cell.is_none() && !(hidden_there && s.find.is_some()) {
+    if !doc.deleted && s.cell.is_none() && !marked && !(hidden_there && s.find.is_some()) {
         let line = md::line_at(source, edit.focus);
         let level = source[line.clone()].trim_start().bytes().take_while(|&b| b == b'#').count();
         let size = match parsed.lines.get(parsed.lines.partition_point(|l| l.start <= line.start).saturating_sub(1)) {
@@ -544,7 +598,8 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
         .read_only(doc.deleted)
         .w_full()
         .color(t.ink)
-        .caret(t.accent, t.accent.alpha(0.22))
+        // At a picture its frame says where the caret is.
+        .caret(if marked { Color::TRANSPARENT } else { t.accent }, t.accent.alpha(0.22))
         .placeholder("Title", t.faint)
         .return_inserts_newline(true);
     // Each widget re-reads the field's styling, so they go on while it has none.
@@ -554,6 +609,13 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
     for (at, child) in tables {
         field = field.line_widget_auto(at, child);
     }
+    // Only those near the screen: each is something to press.
+    let tags = parsed.looks.iter().filter(|l| l.1 == Look::Tag && !doc.deleted).map(|l| &l.0);
+    let in_table = |r: &Bytes| parsed.tables.iter().any(|g| g.range.start <= r.start && r.end <= g.range.end && !typing(&g.range));
+    let pressed = parsed.links.iter().map(|l| &l.0).chain(tags).filter(|r| drawn.contains(&r.start) && !in_table(r));
+    let mut pressed: Vec<Bytes> = pressed.cloned().collect();
+    pressed.sort_unstable_by_key(|r| r.start);
+    let places = as_drawn(&pressed, &hidden, &bullets);
     let field = field
         .line_layouts(layouts)
         .line_fills(fills)
@@ -569,12 +631,19 @@ pub fn view(s: &State, t: &Theme, wide: f32, side: f32) -> El {
         })
         .on_input_key(on_key)
         .on_input_press(on_press)
+        .on_input_paste(|s: &mut State, held: &ClipboardContent, tx: &mut Tx| s.doc.as_ref().is_some_and(|d| !d.deleted) && picture::paste(s, held, tx))
         .on_secondary_press(|s: &mut State, at: PointerPress, _: &mut Tx| {
             if s.doc.as_ref().is_some_and(|d| !d.deleted) {
                 s.cell = None;
                 s.menu_here(Menu::Format, (at.x, at.y));
             }
         });
+    let field = pressed.iter().zip(places).fold(field, |field, (r, place)| field.link(Link::new(place, format!("{LINK}{}", r.start))));
+    let field = field.on_link(|s: &mut State, id: &str, tx: &mut Tx| {
+        if let Some(at) = id.strip_prefix(LINK).and_then(|at| at.parse().ok()) {
+            follow(s, at, tx);
+        }
+    });
     // Arabic and Hebrew lines start at the right.
-    col().w_full().children(above).child(field.dir_by_paragraph())
+    col().w_full().children(above).child(field.wrap_anywhere().dir_by_paragraph())
 }
