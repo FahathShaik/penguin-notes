@@ -369,6 +369,9 @@ const CTRL: Mods = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::N
 const LINE_ENDS: [(Key, Mods); 2] =
     if cfg!(target_os = "macos") { [(Key::Left, CTRL), (Key::Right, CTRL)] } else { [(Key::Home, Mods::NONE), (Key::End, Mods::NONE)] };
 
+/// The key that goes back. On a Mac, Option with an arrow moves by words.
+const BACK: (Key, Mods) = if cfg!(target_os = "macos") { (Key::Command('['), CTRL) } else { (Key::Left, Mods { alt: true, ..Mods::NONE }) };
+
 #[test]
 fn the_first_run_asks_for_a_folder_and_opens_nothing() {
     let settings = std::env::temp_dir().join(format!("penguin-first-{}", std::process::id()));
@@ -2934,7 +2937,7 @@ fn a_note_goes_back_to_where_it_was_opened_by_button_key_and_mouse() {
             assert!(named(&w, from), "the button names {from}");
             match way {
                 "button" => w.press("back"),
-                "key" => w.key(Key::Left, Mods { alt: true, ..Mods::NONE }),
+                "key" => w.key(BACK.0, BACK.1),
                 _ => {
                     w.rt.button_down(400.0, 300.0, rune::PointerButton::Back);
                     w.rt.button_up(400.0, 300.0, rune::PointerButton::Back);
@@ -2953,7 +2956,7 @@ fn the_mouse_goes_back_no_further_than_what_is_open_over_the_screen() {
     let mut w = Window::open("back-menu", "Note");
     w.press("more");
     w.settle();
-    w.key(Key::Left, Mods { alt: true, ..Mods::NONE });
+    w.key(BACK.0, BACK.1);
     w.settle();
     assert!(w.rt.state.menu.is_none() && w.rt.state.screen() == Screen::Page);
 }
