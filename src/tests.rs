@@ -1272,7 +1272,7 @@ fn a_reminder_that_was_ticked_or_turned_off_is_not_said() {
     };
     assert_eq!(look(false), "");
     assert!(look(true).starts_with("Due now: call Bo"));
-    let path = w.root.join("Note.md");
+    let path = w.rt.state.library.root.join("Note.md");
     let label = w.rt.state.library.find(&path).unwrap().todo[0].label.clone();
     w.rt.state.tick_reminded(&path, &label);
     assert!(w.file().contains("- [x] call Bo"));
@@ -3854,6 +3854,25 @@ fn a_picture_moves_with_its_note_and_is_found_from_a_folder() {
     let text = fs::read_to_string(w.root.join("Work/Trip.md")).or_else(|_| fs::read_to_string(w.root.join("Work/Note.md"))).unwrap();
     assert!(text.contains(&written(60, 40).replace(".penguin", "../.penguin")), "{text}");
     assert!(w.rt.presented("picture-5").is_some());
+}
+
+#[test]
+fn an_earlier_version_from_before_a_move_links_to_its_pictures() {
+    let mut w = Window::open("picture-version", &format!("Trip\n{}\n", written(60, 40)));
+    w.caret(4);
+    w.kind("s");
+    assert!(w.rt.state.save());
+    fs::create_dir_all(w.root.join("Work")).unwrap();
+    w.rt.state.move_to("Work", &mut Tx::default());
+    w.settle();
+    let moved = w.rt.state.doc.as_ref().unwrap().file.path.clone();
+    let versions = w.rt.state.library.versions(&moved);
+    assert!(fs::read_to_string(&versions[0]).unwrap().contains("(.penguin/images/"), "it was kept before the move");
+    w.rt.state.recover(&versions[0]);
+    let new = w.rt.state.doc.as_ref().unwrap().file.path.clone();
+    assert!(new != moved && new.parent() == moved.parent(), "{new:?}");
+    let text = fs::read_to_string(new).unwrap();
+    assert!(text.contains(&written(60, 40).replace(".penguin", "../.penguin")), "{text}");
 }
 
 #[test]

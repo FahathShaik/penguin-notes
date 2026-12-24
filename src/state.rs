@@ -9,7 +9,7 @@ use jiff::civil::{Date, DateTime};
 use penguin_core::config::Config;
 use penguin_core::disk::{File, Saved, to_editor};
 use penguin_core::library::{Library, Note, file_name};
-use penguin_core::{backup, dates, due, md};
+use penguin_core::{backup, dates, due, images, md};
 use rune::{FileDialogOptions, TextEdit, Tx, Waker};
 use rune_fs_watch::{RecursiveMode, WatchEvent, Watcher};
 use std::collections::HashMap;
@@ -1478,7 +1478,9 @@ impl State {
         let folder = self.doc.as_ref().and_then(|d| self.library.find(&d.file.path)).map(|n| n.folder.clone()).unwrap_or_default();
         match std::fs::read_to_string(version) {
             Ok(text) if self.leave() => {
-                if self.add(&folder, &to_editor(&text), true) && self.save() && self.notice.is_none() {
+                // The note may have been in another folder then.
+                let text = images::rebase(&to_editor(&text), &self.library.root, &self.library.root.join(&folder));
+                if self.add(&folder, &text, true) && self.save() && self.notice.is_none() {
                     self.notice = Some("Earlier version opened as a new note".into());
                 }
             }
