@@ -77,7 +77,7 @@ On a Mac, press **⌘** instead of Ctrl.
 - **Saving** happens by itself shortly after you stop typing, and when you leave a note or close the app.
 - The **Trash** keeps deleted notes until you remove them for good. It never empties itself. **Undo** appears right after a note is deleted. Later, open **Trash** at the foot of the sidebar: the arrow beside a note restores it to its folder, and the bin removes it for good. **Empty the Trash** removes all of them.
 - **Version history** in the note menu lists up to 50 earlier versions, kept at most once a minute while you edit. Choosing one opens it as a new note.
-- **Daily backups** are ZIP archives of your notes, pins, images and deleted notes. The last 14 are kept. They leave out version history, linked files and other kinds of files. Open their folder from **Settings**.
+- **Daily backups** are ZIP archives of your notes, pins, the tasks you chose for Today, images and deleted notes. The last 14 are kept. They leave out version history, linked files and other kinds of files. Open their folder from **Settings**.
 - To restore a backup, extract the ZIP into a **new empty folder** and add that folder as a workspace. Check the notes there before you replace anything.
 
 Backups are on the same computer and are not encrypted. Keep another copy on a separate device.
