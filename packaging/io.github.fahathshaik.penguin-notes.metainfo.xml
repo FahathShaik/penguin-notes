@@ -30,7 +30,7 @@
   <screenshots>
     <screenshot type="default">
       <caption>The Today page with tasks and recent notes</caption>
-      <image width="2360" height="1530">https://raw.githubusercontent.com/FahathShaik/penguin-notes/v0.3.1/docs/penguin-notes.png</image>
+      <image width="2360" height="1530">https://raw.githubusercontent.com/FahathShaik/penguin-notes/v0.3.2/docs/penguin-notes.png</image>
     </screenshot>
   </screenshots>
   <branding>
@@ -38,6 +38,20 @@
     <color type="primary" scheme_preference="dark">#232f43</color>
   </branding>
   <releases>
+    <release version="0.3.2" date="2026-12-24">
+      <description>
+        <p>Tasks with dates and times, a calendar, and pictures in notes.</p>
+        <ul>
+          <li>A task with a day comes to Today on that day, and one that is late says so</li>
+          <li>A calendar of your tasks and daily notes, and a list of all open tasks</li>
+          <li>Reminders on the desktop for tasks with a time, while the app is open</li>
+          <li>Paste, drop or choose pictures, which are shown in the note</li>
+          <li>A sidebar with folders, tags, workspaces and the Trash beside the list of notes</li>
+          <li>Web addresses and tags open with a press</li>
+          <li>Daily backups keep the tasks you chose for Today</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-23">
       <description>
         <p>Updates from inside the app, a clearer Today page, and typing at once in a note you open.</p>
