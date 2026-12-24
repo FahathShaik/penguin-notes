@@ -5,6 +5,7 @@ pub mod backup;
 pub mod config;
 pub mod dates;
 pub mod disk;
+pub mod due;
 pub mod find;
 pub mod grid;
 pub mod images;

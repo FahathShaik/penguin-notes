@@ -184,15 +184,15 @@ fn folders(s: &State, t: &Theme) -> Vec<El> {
     rows
 }
 
-/// Whether to look for updates.
-fn switch(s: &State, t: &Theme) -> El {
+/// A setting that is on or off, which `set` changes.
+fn switch(t: &Theme, key: &'static str, label: &'static str, on: bool, set: fn(&mut State, bool)) -> El {
     const KNOB: f32 = 20.0;
-    let on = s.config.updates();
     let (track, knob, at) = if on { (t.edge, t.check, 18.0) } else { (t.track, t.raised, 2.0) };
-    let knob = el().key("knob").size(KNOB, KNOB).absolute(at, 2.0).radius(KNOB / 2.0).fill(knob).shadow(1.0, 3.0, t.shade);
-    el().key("updates")
+    let knob = el().key(format!("knob-{key}")).size(KNOB, KNOB).absolute(at, 2.0).radius(KNOB / 2.0).fill(knob).shadow(1.0, 3.0, t.shade);
+    let switch = el()
+        .key(key)
         .role("switch")
-        .label("Look for updates every day")
+        .label(label)
         .checked(on)
         .focusable(true)
         .press_on_return()
@@ -203,10 +203,10 @@ fn switch(s: &State, t: &Theme) -> El {
         .motion(motion::SNAPPY)
         .child(knob)
         .on_press(move |s: &mut State| {
-            s.config.set_updates(!on);
+            set(s, !on);
             s.keep_settings();
-            s.look_for_updates();
-        })
+        });
+    setting(t, label.into(), switch)
 }
 
 /// The version, and newer ones where this copy of the app can have them.
@@ -217,7 +217,11 @@ fn about(s: &State, t: &Theme) -> Vec<El> {
     }
     let version = setting(t, words, update::control(s, t));
     let version = if let Some(more) = more { version.help(more) } else { version };
-    vec![version, setting(t, "Look for updates every day".into(), switch(s, t))]
+    let daily = switch(t, "updates", "Look for updates every day", s.config.updates(), |s, on| {
+        s.config.set_updates(on);
+        s.look_for_updates();
+    });
+    vec![version, daily]
 }
 
 pub fn view(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> El {
@@ -226,6 +230,7 @@ pub fn view(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> El {
         setting(t, "Accent colour".into(), accents(s, t, dark)),
         setting(t, "Text size".into(), text_size(s, t)),
     ];
+    let remind = switch(t, "reminders", "Remind me when a task with a time is due", s.config.reminders(), |s, on| s.config.set_reminders(on));
     let close = icon_button(t, "close-settings", "Close (Esc)", &theme::CLOSE).size(30.0, 30.0).on_press(|s: &mut State| s.dialog = None);
     let top = row()
         .w_full()
@@ -243,6 +248,7 @@ pub fn view(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> El {
             .pb(24.0)
             .gap(24.0)
             .child(section(t, "Appearance", looks))
+            .child(section(t, "Tasks", vec![remind]))
             .child(section(t, "Workspaces", folders(s, t)))
             .child(section(t, "About", about(s, t))),
     );

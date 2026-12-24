@@ -2,7 +2,7 @@
 members = ["core"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/FahathShaik/penguin-notes"
@@ -19,6 +19,7 @@ publish = false
 # Rune is pre-release: every crate must stay on the same pinned revision.
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18", features = ["native-file-dialog"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18" }
 rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18" }
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "74241e55ebce5d49c3678c2da1fb667a20832e18", default-features = false, features = ["in-app", "net", "ed25519"] }
 penguin-core = { path = "core" }

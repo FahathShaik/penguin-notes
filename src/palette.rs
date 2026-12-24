@@ -12,20 +12,27 @@ use rune::{Align, Cursor, El, Icon, Key, KeyEvent, ScrollSpec, Side, TextEdit, T
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// The height of the closed line.
-pub const LINE: f32 = 50.0;
+/// The height of the field the line is drawn as, and of the room for it at the bottom of the window.
+const HIGH: f32 = 46.0;
+pub const LINE: f32 = 6.0 + HIGH + LOW;
+/// Its corners, the same open and closed.
+const CORNER: f32 = 16.0;
 /// The width of what is written in it, as wide as a note.
 pub const WIDTH: f32 = 640.0;
 const FIELD: &str = "go";
 /// Between the card and what is in it, and between a row's ends and its words.
 const EDGE: (f32, f32) = (6.0, 12.0);
 const ROW: f32 = 38.0;
-/// How far above the window's edge the card ends: as near as an overlay may come.
-const LOW: f32 = 8.0;
-const HINT: &str = "Find a note or words in one, or say what to do";
+/// How far above the window's edge the field ends, open or closed.
+const LOW: f32 = 12.0;
+/// The narrowest field with buttons beside its words.
+const BUTTONS: f32 = 560.0;
+const HINT: &str = "Search notes or do anything";
 const MOVE_HINT: &str = "Move to which folder? A new name makes one";
 /// The most notes offered at once.
 const NOTES: usize = 6;
+/// The most offered before anything is typed.
+const RECENT: usize = 4;
 /// The most of them offered for letters in the middle of their names, when others hold the words.
 const WEAK: usize = 3;
 
@@ -90,6 +97,7 @@ impl Go {
             Go::Browse(Filter::Folder(_)) | Go::Move | Go::MoveTo(_) => &theme::FOLDER,
             Go::Browse(Filter::Tag(_)) => &theme::HASH,
             Go::Browse(Filter::Tasks) => &theme::TASKS,
+            Go::Browse(Filter::Calendar) => &theme::CALENDAR,
             Go::Browse(Filter::Trash) | Go::Trash => &theme::TRASH,
             Go::Browse(Filter::All) => &theme::BULLETS,
             Go::Settings => &theme::GEAR,
@@ -124,8 +132,14 @@ pub struct Palette {
     moving: bool,
 }
 
-#[cfg(test)]
 impl Palette {
+    /// Where the actions start that are buttons in a row, before anything is typed.
+    fn buttons(&self) -> usize {
+        let none = self.moving || !self.query.text.is_empty();
+        self.items.iter().position(|i| !none && i.go.kind() == Kind::Action).unwrap_or(self.items.len())
+    }
+
+    #[cfg(test)]
     pub fn at(&self) -> usize {
         self.at
     }
@@ -186,16 +200,21 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     }
     action(Go::Settings, "Settings", "preferences options text size colour accent backup folder", "Ctrl ,");
     if query.is_empty() {
-        let recent = live().filter(|n| open != Some(&n.path)).take(5).map(note);
-        let mut offered: Vec<Item> = recent.chain(actions.into_iter().map(|a| a.0)).collect();
+        // What each screen is most often left for. All the rest is found by typing.
+        let likely = match s.screen() {
+            Screen::Today => [Go::New(String::new()), Go::Day, Go::Browse(Filter::All), Go::Settings],
+            Screen::Browse => [Go::Today, Go::New(String::new()), Go::Day, Go::Settings],
+            Screen::Page => [Go::Find, Go::New(String::new()), Go::Day, Go::Browse(Filter::All)],
+        };
+        let mut offered: Vec<Item> = live().filter(|n| open != Some(&n.path)).take(RECENT).map(note).collect();
+        offered.extend(likely.iter().filter_map(|go| actions.iter().position(|a| a.0.go == *go).map(|i| actions.swap_remove(i).0)));
         day_once(s, &mut offered);
         tell_apart(s, &mut offered);
         return offered;
     }
     action(Go::Browse(Filter::Tasks), "Tasks", "to do todo open checklist", "");
-    if s.library.notes.iter().any(|n| n.deleted) {
-        action(Go::Browse(Filter::Trash), "Recently Deleted", "trash bin restore", "");
-    }
+    action(Go::Browse(Filter::Calendar), "Calendar", "month week date day schedule due reminders", "");
+    action(Go::Browse(Filter::Trash), "Trash", "bin recently deleted restore", "");
     action(Go::NewFolder, "New folder", "create add subfolder", "");
     let root = &s.library.root;
     for path in s.config.recent().into_iter().filter(|p| p != root) {
@@ -229,7 +248,9 @@ fn items(s: &State, query: &str) -> Vec<Item> {
     found.sort_by_key(|f| f.0);
     // Then notes that only hold the words, first those where words start with them.
     let holding: Vec<_> = s.library.search(query).into_iter().filter(|f| !f.note.deleted).collect();
-    let all = holding.len();
+    // With those only called so, which the list of all notes has too.
+    let called = live().filter(|n| named(&n.title, query).is_some_and(|r| r < 2) && !holding.iter().any(|f| f.note.path == n.path));
+    let all = holding.len() + called.count();
     let mut inside: Vec<_> = holding.into_iter().filter(|f| named(&f.note.title, query).is_none()).collect();
     inside.sort_by_key(|f| rank(&f.line, query).is_none_or(|r| r > 1));
     if !inside.is_empty() {
@@ -308,7 +329,9 @@ fn folders(s: &State, query: &str) -> Vec<Item> {
         if !here.is_empty() {
             found.insert(0, item("", "Out of its folder".into()));
         }
-    } else if let Some(name) = folder_name(query).filter(|name| !s.library.folders.iter().any(|f| f.to_lowercase() == name.to_lowercase())) {
+    } else if let Some(name) =
+        folder_name(query).map(|name| s.library.spelled(&name)).filter(|name| !s.library.folders.iter().any(|f| f.to_lowercase() == name.to_lowercase()))
+    {
         found.push(item(&name, format!("New folder “{name}”")));
     }
     found
@@ -339,7 +362,19 @@ fn searched(s: &mut State) {
 }
 
 fn run(s: &mut State, at: usize, tx: &mut Tx) {
-    let Some(go) = s.palette.take().and_then(|mut p| (at < p.items.len()).then(|| p.items.swap_remove(at).go)) else { return };
+    if let Some(go) = s.palette.take().and_then(|mut p| (at < p.items.len()).then(|| p.items.swap_remove(at).go)) {
+        carry_out(s, go, tx);
+    }
+}
+
+/// Changes to the dark or the light theme, all at once.
+pub fn look(s: &mut State, dark: bool, tx: &mut Tx) {
+    tx.instant();
+    s.config.set_dark(Some(dark));
+    s.keep_settings();
+}
+
+fn carry_out(s: &mut State, go: Go, tx: &mut Tx) {
     match go {
         Go::Note(path) => s.open_to_write(&path, tx),
         Go::Found(path, words) => s.open_found(&path, &words, tx),
@@ -348,11 +383,7 @@ fn run(s: &mut State, at: usize, tx: &mut Tx) {
         Go::Today => s.go_today(tx),
         Go::Browse(filter) => s.go_browse(filter, tx),
         Go::Settings => s.show_settings(),
-        Go::Look(dark) => {
-            tx.instant();
-            s.config.set_dark(Some(dark));
-            s.keep_settings();
-        }
+        Go::Look(dark) => look(s, dark, tx),
         Go::Find => crate::find::open(s, tx),
         Go::Day => s.open_day(tx),
         Go::Pin => s.toggle_pin(),
@@ -374,7 +405,15 @@ fn run(s: &mut State, at: usize, tx: &mut Tx) {
 fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(p) = &mut s.palette else { return false };
     let n = p.items.len().max(1);
+    let first = p.buttons();
+    let inside = p.at >= first && p.at < n;
     match key.key {
+        // The buttons are beside each other, and one step from the notes over them.
+        Key::Left if inside => p.at = p.at.saturating_sub(1).max(first),
+        Key::Right if inside => p.at = (p.at + 1).min(n - 1),
+        Key::Down if inside => p.at = 0,
+        Key::Up if inside => p.at = first.saturating_sub(1),
+        Key::Up if p.at == 0 && first < n => p.at = first,
         Key::Tab if key.mods.shift => p.at = (p.at + n - 1) % n,
         Key::Down | Key::Tab => p.at = (p.at + 1) % n,
         Key::Up => p.at = (p.at + n - 1) % n,
@@ -407,37 +446,110 @@ pub fn lead(glyph: &'static Icon, inset: f32) -> El {
     icon(glyph, 17.0).ml(-inset).mr(inset - 4.0)
 }
 
-/// The closed line.
-pub fn line(t: &Theme, narrow: bool) -> El {
-    let inside = row()
-        .w_full()
-        .max_w(WIDTH + 10.0)
-        .px(5.0)
-        .gap(10.0)
+/// How wide the field is, open or closed, in a part of the window `room` wide. What is written in
+/// it starts where a note's words do.
+fn across(room: f32, narrow: bool) -> f32 {
+    (room - if narrow { 48.0 } else { 88.0 }).min(WIDTH) + 2.0 * (EDGE.0 + EDGE.1)
+}
+
+/// The raised field at the bottom of the window, with what is in it.
+pub fn raised(t: &Theme, room: f32, narrow: bool, inside: Vec<El>) -> El {
+    let field = row()
+        .key("field")
+        .w(across(room, narrow))
+        .h(HIGH)
+        .pl(EDGE.0 + EDGE.1)
+        .pr(EDGE.1)
+        .gap(6.0)
         .items_center()
-        .child(lead(&theme::NEXT, 5.8).color(t.faint))
-        .child(text(HINT).font(font()).color(t.faint).truncate().grow(1.0))
-        .child(keys(t, "Ctrl K"))
-        // Around the words, not from one side of the window to the other.
-        .focus_ring(2.0, 5.0, t.edge)
-        .focus_ring_radius(10.0);
+        .radius(CORNER)
+        .fill(t.pop)
+        .border(1.0, t.rim)
+        .shadow(3.0, 14.0, t.shade)
+        .children(inside);
+    row().w_full().h(LINE).pt(LINE - HIGH - LOW).justify_center().items_start().child(field)
+}
+
+/// A small button in the field or over it.
+fn small(t: &Theme, key: String, name: &str) -> El {
     row()
+        .key(key)
+        .role("button")
+        .label(name.to_owned())
+        .focusable(true)
+        .h(30.0)
+        .pl(8.0)
+        .pr(10.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .fill(t.hover)
+        .cursor(Cursor::Pointer)
+        .hover(t.track)
+}
+
+/// One whose icon says enough.
+fn sign(t: &Theme, key: &'static str, name: &str, glyph: &'static Icon) -> El {
+    small(t, key.into(), name).w(34.0).px(0.0).center().child(icon(glyph, 18.0).color(t.soft))
+}
+
+/// In a note, the way back at the start of the field, near the words.
+pub fn way_back(s: &State, t: &Theme) -> Option<El> {
+    s.doc.as_ref()?;
+    let to = s.behind();
+    let way = sign(t, "back", &format!("Back to {to}"), &theme::BACK).help(format!("Back to {to} (Esc)")).ml(-8.0).mr(5.0);
+    Some(way.on_press(|s: &mut State, tx: &mut Tx| {
+        s.palette = None;
+        s.back(tx);
+    }))
+}
+
+/// What the closed line offers beside its words on this screen, each with what it says when pointed
+/// at. In a note it offers nothing: that screen is for writing.
+fn quick(s: &State) -> Vec<(&'static str, &'static str, &'static str, Go)> {
+    match s.screen() {
+        Screen::Today => vec![("quick-new", "New note", "New note (Ctrl+N)", Go::New(String::new()))],
+        // A new note is offered over the list.
+        Screen::Browse => vec![("quick-day", "Today's note", "Today's note (Ctrl+D)", Go::Day)],
+        Screen::Page => Vec::new(),
+    }
+}
+
+/// The closed line.
+pub fn line(s: &State, t: &Theme, room: f32, narrow: bool) -> El {
+    let ask = row()
         .key("line")
         .role("button")
         .label(HINT)
         .focusable(true)
-        .w_full()
-        .h(LINE)
-        .px(if narrow { 19.0 } else { 39.0 })
-        .center()
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(32.0)
+        .gap(10.0)
+        .items_center()
         .cursor(Cursor::Pointer)
-        .child(inside)
-        .on_press(toggle)
+        .focus_ring(2.0, 3.0, t.edge)
+        .focus_ring_radius(9.0)
+        .child(lead(&theme::SEARCH, 2.9).color(t.accent))
+        .child(text(HINT).font(font()).color(t.soft).truncate().grow(1.0))
+        .on_press(toggle);
+    let offered = if across(room, narrow) < BUTTONS { Vec::new() } else { quick(s) };
+    let buttons = offered.into_iter().map(|(key, name, help, go)| {
+        // Every app has this one; a day's note needs its name.
+        let button = if matches!(go, Go::New(_)) {
+            sign(t, key, name, go.glyph())
+        } else {
+            let words = text(name).font(style(13.0, 550.0, 18.0)).color(t.soft);
+            small(t, key.into(), name).child(icon(go.glyph(), 16.0).color(t.soft)).child(words)
+        };
+        button.help(crate::keyed(help)).on_press(move |s: &mut State, tx: &mut Tx| carry_out(s, go.clone(), tx))
+    });
+    let open = row().pl(4.0).h(32.0).items_center().cursor(Cursor::Pointer).child(keys(t, "Ctrl K")).on_press(toggle);
+    raised(t, room, narrow, way_back(s, t).into_iter().chain([ask]).chain(buttons).chain([open]).collect())
 }
 
-/// The open line, with what it offers above it.
-pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool) -> Option<El> {
+/// The open line, with what it offers above it, in the part of the window the closed one is in.
+pub fn view(s: &State, t: &Theme, room: (f32, f32), narrow: bool) -> Option<El> {
     let p = s.palette.as_ref()?;
     let words = find::words(&p.query.text);
     let ask = if p.moving { MOVE_HINT } else { HINT };
@@ -457,7 +569,8 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool) -> Option<El
         let name = text(name).font(style(12.0, 600.0, 16.0)).color(t.faint);
         Some(row().w_full().h(if i == 0 { 26.0 } else { 34.0 }).px(EDGE.1).pb(4.0).items_end().child(name))
     };
-    let rows = p.items.iter().enumerate().flat_map(|(i, item)| {
+    let first = p.buttons();
+    let rows = p.items.iter().enumerate().take(first).flat_map(|(i, item)| {
         let on = i == p.at;
         let label = text(item.label.clone()).font(style(14.5, 550.0, 20.0)).color(t.ink);
         let label = if item.line.is_empty() { crate::from_left(label).grow(1.0) } else { label.truncate().max_w(WIDTH * 0.4) };
@@ -490,6 +603,22 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool) -> Option<El
         let line = line.child(lead).child(label).children(said).child(row().min_w(36.0).justify_end().child(hint));
         head(i).into_iter().chain([line.on_press(move |s: &mut State, tx: &mut Tx| run(s, i, tx))])
     });
+    let buttons = p.items.iter().enumerate().skip(first).map(|(i, item)| {
+        let on = i == p.at;
+        let ink = if on { t.ink } else { t.soft };
+        let button = small(t, format!("go-{i}"), &item.label).h(32.0).radius(9.0);
+        let button = if on { button.fill(t.tint).hover(t.tint) } else { button };
+        let keys = (!item.hint.is_empty()).then(|| crate::keyed(&format!("{} ({})", item.label, item.hint.replace(' ', "+"))));
+        let button = if let Some(keys) = keys { button.help(keys) } else { button };
+        let button = button.on_pointer_move(move |s: &mut State, _| {
+            if let Some(p) = &mut s.palette {
+                p.at = i;
+            }
+        });
+        let words = text(item.label.clone()).font(style(13.0, 550.0, 18.0)).color(ink);
+        button.child(icon(item.go.glyph(), 16.0).color(ink)).child(words).on_press(move |s: &mut State, tx: &mut Tx| run(s, i, tx))
+    });
+    let buttons = (first < p.items.len()).then(|| row().key("go-buttons").w_full().px(EDGE.1).pt(4.0).pb(6.0).gap(6.0).flex_wrap().children(buttons));
     let input = text_input(&p.query, font())
         .key(FIELD)
         .label(ask)
@@ -503,34 +632,28 @@ pub fn view(s: &State, t: &Theme, window: (f32, f32), narrow: bool) -> Option<El
         .on_edit(|s: &mut State| &mut s.palette.as_mut().expect("the field is drawn only while the line is open").query)
         .on_input_change(|s: &mut State, _: &mut Tx| searched(s))
         .on_input_key(on_key);
-    let field = row()
-        .w_full()
-        .h(2.0 * (LINE / 2.0 - LOW))
-        .px(EDGE.1)
-        .gap(10.0)
-        .items_center()
-        .child(lead(&theme::NEXT, 5.8).color(t.accent))
-        .child(input)
-        .child(keys(t, "Esc"));
-    let list =
-        col().key("go-list").role("listbox").w_full().max_h((window.1 - 150.0).min(ROW * 11.5)).scroll(ScrollSpec { stick_bottom: false }).children(rows);
+    let ask_row = row().grow(1.0).min_w(0.0).gap(10.0).items_center().child(lead(&theme::SEARCH, 2.9).color(t.accent)).child(input);
+    let field = row().w_full().h(HIGH).px(EDGE.1).gap(6.0).items_center().children(way_back(s, t)).child(ask_row).child(keys(t, "Esc"));
+    let list = col().key("go-list").role("listbox").w_full().max_h((room.1 - 150.0).min(ROW * 11.5)).scroll(ScrollSpec { stick_bottom: false }).children(rows);
     let card = col()
         .key("palette")
         .role("dialog")
         .label(ask)
-        .w((window.0 - if narrow { 48.0 } else { 88.0 }).min(WIDTH) + 2.0 * (EDGE.0 + EDGE.1))
+        .w(across(room.0, narrow))
         .px(EDGE.0)
         .pt(EDGE.0)
         .gap(6.0)
-        .radius(18.0)
+        .radius(CORNER)
         .fill(t.pop)
-        .border(1.0, t.line)
+        .border(1.0, t.rim)
         .shadow(16.0, 56.0, t.shade.alpha((t.shade.a * 2.0).min(0.6)))
         .instant_changes()
         // Its field is where the closed line was.
-        .anchored("line", Side::Top, Align::Center, LOW - LINE)
+        .anchored("field", Side::Top, Align::Center, -HIGH)
+        .anchored_margin(4.0)
         .modal(true, |s: &mut State| s.palette = None)
         .child(list)
+        .children(buttons)
         .child(el().w_full().h(1.0).fill(t.line))
         .child(field);
     Some(card)

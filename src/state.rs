@@ -3,12 +3,13 @@
 use crate::editor;
 use crate::theme::ACCENTS;
 use crate::update::{self, Updates};
-use crate::{find, palette, table, today, tools};
+use crate::{calendar, find, palette, picture, remind, table, tasks, today, tools};
 use jiff::ZonedDateTime;
+use jiff::civil::{Date, DateTime};
 use penguin_core::config::Config;
 use penguin_core::disk::{File, Saved, to_editor};
 use penguin_core::library::{Library, Note, file_name};
-use penguin_core::{backup, dates, md};
+use penguin_core::{backup, dates, due, images, md};
 use rune::{FileDialogOptions, TextEdit, Tx, Waker};
 use rune_fs_watch::{RecursiveMode, WatchEvent, Watcher};
 use std::collections::HashMap;
@@ -29,6 +30,7 @@ const BACKUP_EVERY: Duration = Duration::from_secs(3600);
 pub enum Filter {
     All,
     Tasks,
+    Calendar,
     Trash,
     Folder(String),
     Tag(String),
@@ -36,8 +38,10 @@ pub enum Filter {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Menu {
-    /// Folders, tags and the other places notes are found.
+    /// Folders, tags and the other places notes are found, in a window too narrow for the sidebar.
     Places,
+    /// The workspaces, from the sidebar.
+    Workspace,
     Note,
     /// What can be written in the open note, and how its words look.
     Format,
@@ -93,11 +97,26 @@ pub struct Naming {
     pub wrong: Option<String>,
 }
 
+/// A note that was just deleted.
+struct Deleted {
+    was: PathBuf,
+    is: PathBuf,
+    pinned: bool,
+}
+
 /// What was just deleted, to put it back.
 struct Undo {
     said: String,
-    notes: Vec<PathBuf>,
+    notes: Vec<Deleted>,
     folder: Option<String>,
+    /// A task and the day that was written in it.
+    task: Option<(PathBuf, md::Todo, String)>,
+}
+
+/// A title as a notice says it.
+pub fn shortened(title: &str) -> String {
+    let short: String = title.chars().take(40).collect();
+    format!("{}{}", short.trim_end(), if short.len() < title.len() { "…" } else { "" })
 }
 
 pub struct Doc {
@@ -114,6 +133,8 @@ pub struct State {
     pub library: Library,
     pub config: Config,
     pub filter: Filter,
+    /// The note whose tag was pressed, and where it goes back to itself.
+    tag_from: Option<(PathBuf, bool, Filter)>,
     pub query: TextEdit,
     /// Notes matching the search box, each with the line that does, or `None` when it is empty.
     pub found: Option<HashMap<PathBuf, String>>,
@@ -121,6 +142,11 @@ pub struct State {
     /// Leaving a note goes to the list of all notes, not to Today.
     browse: bool,
     pub today: today::Today,
+    pub calendar: calendar::Calendar,
+    /// Until when the tasks that became due were said.
+    pub reminded: Option<jiff::civil::DateTime>,
+    /// What was said of a task just added that is not on screen, and the task.
+    added: Option<(String, PathBuf, md::Todo)>,
     /// The line that goes anywhere, while it is open.
     pub palette: Option<palette::Palette>,
     /// What is looked for in the open note.
@@ -134,6 +160,7 @@ pub struct State {
     /// The caret was moved, not typed with. Holds where it was, when an arrow moved it.
     pub moved: Option<Option<usize>>,
     pub cache: editor::Cache,
+    pub pictures: picture::Pictures,
     pub near: editor::Near,
     /// How far the open note is scrolled.
     pub scroll: f32,
@@ -149,6 +176,8 @@ pub struct State {
     /// What the user should know about the last thing that happened.
     pub notice: Option<String>,
     undo: Option<Undo>,
+    /// The save just made left a copy, which is said on the next screen too.
+    copied: bool,
     pub menu: Option<Menu>,
     /// Where the menu was asked for with the pointer.
     pub menu_at: Option<(f32, f32)>,
@@ -171,11 +200,15 @@ impl State {
             library: Library::default(),
             config: Config::load(config),
             filter: Filter::All,
+            tag_from: None,
             query: TextEdit::new(""),
             found: None,
             doc: None,
             browse: false,
             today: today::Today::default(),
+            calendar: calendar::Calendar::default(),
+            reminded: None,
+            added: None,
             palette: None,
             find: None,
             said: None,
@@ -183,6 +216,7 @@ impl State {
             cell: None,
             moved: None,
             cache: editor::Cache::default(),
+            pictures: picture::Pictures::default(),
             near: editor::Near::default(),
             scroll: 0.0,
             scroll_to: None,
@@ -193,6 +227,7 @@ impl State {
             refresh_at: None,
             notice: None,
             undo: None,
+            copied: false,
             menu: None,
             menu_at: None,
             on: None,
@@ -243,9 +278,59 @@ impl State {
         }
     }
 
-    /// One step back: from a note to where it was opened, and from the list to Today.
-    pub fn back(&mut self, tx: &mut Tx) {
+    /// What a mouse's Back button and the keys for it do: close what is open over the screen, or go
+    /// one step back.
+    pub fn step_back(&mut self, tx: &mut Tx) {
+        if self.dialog.is_none() && self.palette.take().is_none() && self.menu.take().is_none() && self.screen() != Screen::Today {
+            self.back(tx);
+        }
+    }
+
+    /// What the place is called that the open note goes back to.
+    pub fn behind(&self) -> String {
+        if let Some(note) = self.tagged_in() {
+            today::name_now(&note.title)
+        } else if self.browse && self.doc.is_some() {
+            crate::list::place_name(&self.filter)
+        } else {
+            "Today".into()
+        }
+    }
+
+    /// The note the list of a tag was opened from, while that list is shown.
+    fn tagged_in(&self) -> Option<&Note> {
+        let from = self.tag_from.as_ref().filter(|_| self.screen() == Screen::Browse)?;
+        self.library.find(&from.0).filter(|n| !n.deleted)
+    }
+
+    /// Lists the notes with a tag that was pressed in the open note, which is one step back.
+    pub fn go_tag(&mut self, tag: String, tx: &mut Tx) {
+        // A new note gets its name with its first save.
+        if !self.save() {
+            return;
+        }
+        let from = self.doc.as_ref().map(|d| (d.file.path.clone(), self.browse, self.filter.clone()));
+        self.go_browse(Filter::Tag(tag), tx);
         if self.doc.is_none() {
+            self.tag_from = from;
+        }
+    }
+
+    /// One step back: from a note to where it was opened, and from the list to Today.
+    /// Whether leaving the open note goes to a list of notes, not to Today.
+    pub fn is_from_list(&self) -> bool {
+        self.browse
+    }
+
+    pub fn back(&mut self, tx: &mut Tx) {
+        if let Some(path) = self.tagged_in().map(|n| n.path.clone()) {
+            if let Some((_, browse, filter)) = self.tag_from.take() {
+                (self.browse, self.filter) = (browse, filter);
+            }
+            self.clear_search();
+            self.notice = None;
+            self.open_to_write(&path, tx);
+        } else if self.doc.is_none() {
             self.go_today(tx);
         } else if self.close() {
             self.arrive();
@@ -259,22 +344,58 @@ impl State {
         if !self.leave() {
             return false;
         }
+        self.copied = false;
         self.doc = None;
-        self.cell = None;
+        (self.cell, self.find, self.slash) = (None, None, None);
         true
     }
 
-    /// Lists what Today shows. Its fields keep what is typed in them, and the keyboard.
+    fn lists_tasks(&self) -> bool {
+        self.screen() == Screen::Today || self.screen() == Screen::Browse && matches!(self.filter, Filter::Tasks | Filter::Calendar)
+    }
+
+    /// Lists another place, from the sidebar.
+    pub fn show_place(&mut self, filter: Filter) {
+        self.menu = None;
+        self.tag_from = None;
+        if filter == Filter::Calendar {
+            // From another month too, this is the way to today. And it has no search box to clear
+            // what was looked for in another place.
+            self.clear_search();
+            self.calendar = calendar::Calendar::today();
+        }
+        self.filter = filter;
+        self.list_scroll = 0.0;
+        self.today.todo.clear();
+        self.gather_shown();
+    }
+
+    /// Lists the tasks again, on a screen that shows them.
+    pub fn gather_shown(&mut self) {
+        if self.lists_tasks() {
+            self.gather();
+        }
+    }
+
+    /// Lists what Today shows, or the list of tasks. Its fields keep what is typed in them, and the
+    /// keyboard stays on its task.
     fn gather(&mut self) {
         let old = std::mem::take(&mut self.today);
         self.today = today::Today::of(self);
+        self.today.know(&old.todo);
+        // Today goes on with the day.
+        if self.calendar.day == old.on {
+            self.calendar.day = self.today.on;
+        }
         (self.today.draft, self.today.adding) = (old.draft, old.adding);
     }
 
     /// Prepares the screen shown now that no note is open.
     fn arrive(&mut self) {
+        self.today.todo.clear();
         if self.browse {
             self.list_to = Some(self.list_scroll);
+            self.gather_shown();
         } else {
             self.gather();
             self.focus = Some(today::WRITE);
@@ -284,6 +405,7 @@ impl State {
     pub fn go_today(&mut self, tx: &mut Tx) {
         if self.close() {
             self.browse = false;
+            self.tag_from = None;
             self.filter = Filter::All;
             self.clear_search();
             self.arrive();
@@ -300,10 +422,14 @@ impl State {
     pub fn show_browse(&mut self, filter: Filter) {
         if self.close() {
             self.browse = true;
+            self.tag_from = None;
+            self.focus = Some(if filter == Filter::Calendar { calendar::DAY } else { crate::SEARCH });
+            self.calendar = calendar::Calendar::today();
             self.filter = filter;
             self.clear_search();
+            self.today.todo.clear();
+            self.gather_shown();
             self.list_to = Some(0.0);
-            self.focus = Some(crate::SEARCH);
         }
     }
 
@@ -323,9 +449,15 @@ impl State {
                 return;
             }
         };
+        // What it offers is about the other library.
+        let offers = [self.undo.take().map(|u| u.said), self.added.take().map(|a| a.0)];
+        if offers.contains(&self.notice) {
+            self.notice = None;
+        }
         self.dialog = None;
         self.doc = None;
         self.browse = false;
+        self.tag_from = None;
         self.filter = Filter::All;
         self.clear_search();
         self.backed_up = None;
@@ -351,16 +483,29 @@ impl State {
         self.menu_at = None;
     }
 
+    /// Closes a menu of places: with other room in the window, the sidebar may come or go.
+    pub fn fold_places(&mut self) {
+        if matches!(self.menu, Some(Menu::Places | Menu::Workspace)) {
+            self.menu = None;
+        }
+    }
+
     /// Opens `menu` where the pointer is.
     pub fn menu_here(&mut self, menu: Menu, at: (f32, f32)) {
         (self.menu, self.menu_at) = (Some(menu), Some(at));
     }
 
-    /// Opens another workspace, which is another folder of notes.
+    /// Opens another workspace, which is another folder of notes. From the list it goes to the list.
     pub fn switch_to(&mut self, root: &Path, tx: &mut Tx) {
         self.menu = None;
         if root != self.library.root {
+            let listed = self.screen() == Screen::Browse;
             self.open_library(root);
+            if listed && self.library.root == root {
+                let said = self.notice.take();
+                self.show_browse(Filter::All);
+                self.notice = said;
+            }
             self.place(tx);
         }
     }
@@ -386,7 +531,7 @@ impl State {
         let matters = move |path: &PathBuf| {
             let Ok(inside) = path.strip_prefix(&root) else { return true };
             let hidden = inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
-            !hidden || inside.starts_with(".penguin/trash") || inside.ends_with("pins.json")
+            !hidden || inside.starts_with(".penguin/trash") || inside.starts_with(".penguin/images") || inside.ends_with("pins.json")
         };
         let watcher = Watcher::new(move |event: rune_fs_watch::Result<WatchEvent>| {
             let ours = event.is_ok_and(|e| !e.rescan && !e.paths.is_empty() && !e.paths.iter().any(&matters));
@@ -432,9 +577,20 @@ impl State {
                 return true;
             }
         };
+        // A picture may have come after the note that shows it.
+        self.pictures.clear();
         if !changed {
-            return false;
+            return self.doc.is_some();
         }
+        self.reload();
+        self.search();
+        self.leave_empty_places();
+        self.gather_shown();
+        true
+    }
+
+    /// Shows what the open note's file holds now, unless it was edited here.
+    fn reload(&mut self) {
         if let Some(doc) = self.doc.as_mut().filter(|d| !d.dirty && !d.file.is_fresh()) {
             match File::open(&doc.file.path) {
                 Ok(file) if !file.same_contents(&doc.file) => {
@@ -460,20 +616,13 @@ impl State {
                 }
             }
         }
-        self.search();
-        self.leave_empty_places();
-        if self.screen() == Screen::Today {
-            self.gather();
-        }
-        true
     }
 
     fn leave_empty_places(&mut self) {
         let gone = match &self.filter {
-            Filter::Trash => !self.library.notes.iter().any(|n| n.deleted),
             Filter::Folder(f) => !self.library.folders.contains(f),
             Filter::Tag(t) => !self.library.notes.iter().any(|n| !n.deleted && n.tags.contains(t)),
-            Filter::All | Filter::Tasks => false,
+            Filter::All | Filter::Tasks | Filter::Calendar | Filter::Trash => false,
         };
         if gone {
             self.filter = Filter::All;
@@ -539,11 +688,15 @@ impl State {
     }
 
     fn show(&mut self, doc: Doc, scroll: f32) {
-        self.notice = None;
+        if !std::mem::take(&mut self.copied) {
+            self.notice = None;
+        }
+        self.menu = None;
         self.slash = None;
         self.cell = None;
         self.find = None;
         self.near = editor::Near::around(&doc.edit.text, scroll);
+        self.pictures.clear();
         self.scroll = scroll;
         self.scroll_to = Some(scroll);
         self.doc = Some(doc);
@@ -560,7 +713,11 @@ impl State {
             }
         }
         if let Some(key) = focus {
-            tx.focus(key, false);
+            if key == calendar::DAY {
+                tx.focus(calendar::key(self.calendar.day), false);
+            } else {
+                tx.focus(key, false);
+            }
             if key == editor::FIELD {
                 table::enter(self, None, tx);
             }
@@ -655,6 +812,7 @@ impl State {
             Saved::Unchanged => return true,
             Saved::Copy(_) => {
                 doc.named = None;
+                self.copied = true;
                 self.notice = Some("Changed elsewhere, so your version was saved as a local copy".into());
             }
             Saved::Written => {}
@@ -689,13 +847,17 @@ impl State {
         let (folder, text) = match &self.filter {
             Filter::Folder(f) => (f.clone(), String::new()),
             Filter::Tag(tag) => (String::new(), format!("\n\n#{tag}")),
+            // The way back is to the calendar.
+            Filter::Calendar => Default::default(),
             _ => {
                 self.filter = Filter::All;
                 Default::default()
             }
         };
         self.clear_search();
-        self.add(&folder, &text, false);
+        if !self.add(&folder, &text, false) {
+            return;
+        }
         if let Some(doc) = self.doc.as_mut().filter(|_| !words.is_empty()) {
             doc.edit.insert(words);
             self.edited(tx);
@@ -705,38 +867,111 @@ impl State {
     }
 
     /// Chooses a task listed on Today for today, or puts it off.
-    pub fn choose(&mut self, at: usize) {
-        let Some(item) = self.today.todo.get_mut(at) else { return };
+    pub fn choose(&mut self, id: usize) {
+        let Some(item) = self.today.todo.iter_mut().find(|t| t.id == id) else { return };
         if item.done {
             return;
         }
-        item.today = !item.today;
+        let tomorrow = self.today.on.saturating_add(jiff::Span::new().days(1));
+        match item.due.as_ref().filter(|_| item.today && item.is_due(self.today.on)) {
+            // Its day keeps it here, so that is what changes.
+            Some(due) => {
+                let (path, todo, day) = (item.path.clone(), item.todo.clone(), due.moved(tomorrow));
+                self.redate(&path, &todo, &day, "Moved to tomorrow");
+            }
+            None => {
+                item.today = !item.today;
+                self.notice = None;
+                self.keep_plan();
+            }
+        }
+    }
+
+    /// Writes another day in a task, which can be undone until something else is said.
+    fn redate(&mut self, path: &Path, todo: &md::Todo, day: &str, said: &str) {
+        let (new, old) = match self.library.redate(path, todo, day) {
+            Ok(Some(done)) => done,
+            Ok(None) => {
+                self.gather();
+                self.notice = Some("Its day could not be changed here. Open the note to change it".into());
+                return;
+            }
+            Err(e) => {
+                self.notice = Some(format!("Not saved: {e}"));
+                return;
+            }
+        };
+        let longer = day.len() as isize - old.len() as isize;
+        let on = self.today.on;
+        let mut listed = false;
+        for item in self.today.todo.iter_mut().filter(|t| t.path == *path) {
+            if item.todo == *todo {
+                listed = true;
+                (item.due, item.todo) = (due::due(&new.label), new.clone());
+                item.today = item.is_due(on);
+            } else if item.todo.at > todo.at {
+                item.todo.at = item.todo.at.saturating_add_signed(longer);
+            }
+        }
+        if !listed {
+            // Its note was changed elsewhere, so it is not where it was.
+            self.gather_shown();
+        }
         self.notice = None;
         self.keep_plan();
+        if self.notice.is_none() {
+            self.notice = Some(said.into());
+            self.undo = Some(Undo { said: said.into(), notes: Vec::new(), folder: None, task: Some((path.to_owned(), new, old)) });
+        }
     }
 
     fn keep_plan(&mut self) {
-        let chosen = self.today.todo.iter().filter(|t| t.today && !t.done);
+        // A task that is due needs no choice.
+        let chosen = self.today.todo.iter().filter(|t| t.today && !t.done && !t.is_due(self.today.on));
         let plan = chosen.map(|t| (self.library.key(&t.path), t.todo.label.clone())).collect();
         if let Err(e) = self.library.set_plan(plan) {
             self.notice = Some(format!("Today's tasks will not be remembered: {e}"));
         }
     }
 
-    /// Writes the task typed on Today in today's note. Returns its place in the list.
+    /// The task being typed, as it will be written.
+    pub fn adding(&self) -> Option<String> {
+        let words = Some(self.today.adding.text.trim()).filter(|w| !w.is_empty())?;
+        let now = ZonedDateTime::now().datetime();
+        // A time alone gets its day too, so that it can be said when it comes.
+        Some(due::on_day(&dates::expand(words, now), now.date(), self.shown_day()))
+    }
+
+    /// The day of the calendar, when it is shown.
+    pub fn shown_day(&self) -> Option<Date> {
+        (self.screen() == Screen::Browse && self.filter == Filter::Calendar).then_some(self.calendar.day)
+    }
+
+    /// Tasks with a time after this are said when it comes. None when reminders are off.
+    pub fn reminds_after(&self) -> Option<DateTime> {
+        self.config.reminders().then(|| ZonedDateTime::now().datetime())
+    }
+
+    /// Writes the task typed on Today in today's note. Returns its id in the list.
     pub fn add_task(&mut self) -> Option<usize> {
-        let words = self.today.adding.text.trim().to_owned();
-        if words.is_empty() {
-            return None;
-        }
-        let words = dates::expand(&words, ZonedDateTime::now().datetime());
+        let words = self.adding()?;
         match self.library.add_task(&today::day(), &words) {
             Ok((path, todo)) => {
                 self.today.adding.replace_text("");
-                let at = self.today.add(path, todo);
+                let at = self.today.add(path, todo, self.screen() == Screen::Today);
                 self.notice = None;
                 self.keep_plan();
-                Some(at)
+                if self.found.is_some() {
+                    self.search();
+                }
+                if self.notice.is_none() && !self.is_listed(at) {
+                    let item = &self.today.todo[at];
+                    let due = item.due.as_ref().map_or(String::new(), |d| format!(". {}", today::when_at(d, self.today.on)));
+                    let said = format!("Task added{due}");
+                    self.added = Some((said.clone(), item.path.clone(), item.todo.clone()));
+                    self.notice = Some(said);
+                }
+                Some(self.today.todo[at].id)
             }
             Err(e) => {
                 self.notice = Some(format!("The task was not added: {e}"));
@@ -745,19 +980,107 @@ impl State {
         }
     }
 
+    /// Whether the task at `at` is in the list that is shown.
+    fn is_listed(&self, at: usize) -> bool {
+        match self.filter {
+            _ if self.screen() != Screen::Browse => true,
+            Filter::Calendar => calendar::of_day(self, self.calendar.day).contains(&at),
+            _ => tasks::lists(self, at),
+        }
+    }
+
+    pub fn can_show(&self) -> bool {
+        self.added.as_ref().is_some_and(|a| self.lists_tasks() && self.notice.as_ref() == Some(&a.0))
+    }
+
+    /// Goes to the task just added: past what was looked for, or to its day.
+    pub fn show_added(&mut self, tx: &mut Tx) {
+        self.notice = None;
+        let Some((_, path, todo)) = self.added.take() else { return };
+        let all = || self.today.todo.iter().filter(|t| t.path == path);
+        let Some(item) = all().find(|t| t.todo == todo).or_else(|| all().find(|t| t.todo.label == todo.label)) else { return };
+        let id = item.id;
+        if let Some(due) = &item.due {
+            self.calendar.day = due.day;
+        }
+        self.clear_search();
+        tx.instant();
+        tx.scroll_center(format!("todo-{id}"));
+        // One far down the list is drawn only after that.
+        tx.focus_when_shown(format!("todo-{id}"), true);
+    }
+
+    /// Opens the note of a task that a reminder was about.
+    pub fn open_reminded(&mut self, path: &Path, tx: &mut Tx) {
+        (self.dialog, self.menu, self.palette) = (None, None, None);
+        if self.library.find(path).is_some_and(|n| !n.deleted) {
+            self.open_to_write(path, tx);
+        } else {
+            self.go_today(tx);
+        }
+    }
+
+    /// Ticks the task that a reminder was about.
+    pub fn tick_reminded(&mut self, path: &Path, label: &str) {
+        // The open note may hold more than its file.
+        if !self.save() {
+            return;
+        }
+        let task = self.library.find(path).and_then(|n| n.todo.iter().find(|t| t.label == label)).cloned();
+        self.notice = Some(match task.map(|task| self.library.tick(path, &task, true)) {
+            Some(Ok(true)) => {
+                self.reload();
+                self.gather_shown();
+                format!("Done: {}", shortened(label))
+            }
+            Some(Err(e)) => format!("Not saved: {e}"),
+            _ => "That task was changed in its note".into(),
+        });
+    }
+
     /// Opens the note named after today, or makes it.
     pub fn open_day(&mut self, tx: &mut Tx) {
+        self.open_date(jiff::ZonedDateTime::now().date(), tx);
+    }
+
+    /// Opens the note named after a day. One that is not there yet is kept once it is written in.
+    pub fn open_date(&mut self, day: jiff::civil::Date, tx: &mut Tx) {
         // It may be the open note, and not on the disk yet.
         if !self.save() {
             return;
         }
-        let day = today::day();
         let path = self.library.root.join(format!("{day}.md"));
         if path.is_file() {
             self.open_to_write(&path, tx);
         } else {
-            self.filter = Filter::All;
-            self.create_with(&format!("{day}\n\n"), tx);
+            if self.filter != Filter::Calendar {
+                self.filter = Filter::All;
+            }
+            if !self.leave() {
+                return;
+            }
+            self.clear_search();
+            if self.add_called(&day.to_string(), "", "", false)
+                && let Some(doc) = &mut self.doc
+            {
+                doc.edit.insert(&format!("{day}\n\n"));
+                // Its file is called after the day, whatever its title becomes.
+                doc.named = None;
+                self.list_scroll = 0.0;
+                self.write(tx);
+            }
+        }
+    }
+
+    /// Opens today's note to go on at its end.
+    pub fn go_to_end_of_day(&mut self, tx: &mut Tx) {
+        self.open_day(tx);
+        if let Some(doc) = &mut self.doc {
+            doc.edit.set_caret(doc.edit.text.len());
+            doc.edit.insert(md::gap(&doc.edit.text, false));
+            // To its end, not to where it was left.
+            self.near = editor::Near::around(&doc.edit.text, 1e7);
+            self.scroll_to = Some(1e7);
         }
     }
 
@@ -769,14 +1092,7 @@ impl State {
             return;
         }
         if self.doc.is_none() {
-            self.open_day(tx);
-            if let Some(doc) = &mut self.doc {
-                doc.edit.set_caret(doc.edit.text.len());
-                doc.edit.insert(md::gap(&doc.edit.text, false));
-                // To its end, not to where it was left.
-                self.near = editor::Near::around(&doc.edit.text, 1e7);
-                self.scroll_to = Some(1e7);
-            }
+            self.go_to_end_of_day(tx);
         }
         // Keys that came before the page was drawn belong at the end of the same note.
         if let Some(doc) = &mut self.doc {
@@ -795,8 +1111,9 @@ impl State {
     }
 
     /// Ticks or unticks a task listed on Today.
-    pub fn tick(&mut self, at: usize) {
-        let Some(item) = self.today.todo.get(at) else { return };
+    pub fn tick(&mut self, id: usize) {
+        let Some(at) = self.today.todo.iter().position(|t| t.id == id) else { return };
+        let item = &self.today.todo[at];
         let done = !item.done;
         match self.library.tick(&item.path, &item.todo, done) {
             Ok(true) => {
@@ -812,19 +1129,28 @@ impl State {
         }
     }
 
-    fn add(&mut self, folder: &str, text: &str, dirty: bool) {
-        match self.library.create(folder) {
+    /// Opens a new note. Returns false when it could not be made: another one may still be open.
+    fn add(&mut self, folder: &str, text: &str, dirty: bool) -> bool {
+        self.add_called("New Note", folder, text, dirty)
+    }
+
+    fn add_called(&mut self, name: &str, folder: &str, text: &str, dirty: bool) -> bool {
+        match self.library.create_called(folder, name) {
             Ok(file) => {
                 let mut edit = TextEdit::new(text);
                 edit.set_caret(0);
                 self.show(Doc { file, edit, dirty, deleted: false, named: Some(String::new()) }, 0.0);
+                true
             }
-            Err(e) => self.notice = Some(format!("Could not create a note: {e}")),
+            Err(e) => {
+                self.notice = Some(format!("Could not create a note: {e}"));
+                false
+            }
         }
     }
 
-    /// Moves the open note's file with `change` and closes the note. Returns where the file went.
-    fn move_open(&mut self, change: impl FnOnce(&mut Library, &Path) -> std::io::Result<PathBuf>) -> Option<PathBuf> {
+    /// Moves the open note's file with `change` and closes the note. Returns what `change` does.
+    fn move_open<T>(&mut self, change: impl FnOnce(&mut Library, &Path) -> std::io::Result<T>) -> Option<T> {
         if !self.leave() {
             return None;
         }
@@ -845,8 +1171,14 @@ impl State {
     /// is about. `None` when it is deleted or has none.
     fn on_disk(&mut self) -> Option<PathBuf> {
         self.menu = None;
-        if self.doc.is_none() {
-            return self.on.clone();
+        let Some(doc) = &mut self.doc else { return self.on.clone() };
+        if doc.file.is_fresh() {
+            if doc.edit.text.trim().is_empty() {
+                self.notice = Some("Write something in this note first".into());
+                return None;
+            }
+            // Today's note starts with its day, which is not written by itself.
+            doc.dirty = true;
         }
         if !self.save() {
             return None;
@@ -900,6 +1232,9 @@ impl State {
         if let Some((caret, scroll)) = self.config.position(&from) {
             self.config.set_position(&to, caret, scroll);
         }
+        if let Some(back) = self.tag_from.as_mut().filter(|t| t.0 == from) {
+            back.0 = to.clone();
+        }
         self.search();
         if open {
             self.open_to_write(&to, tx);
@@ -911,32 +1246,35 @@ impl State {
 
     pub fn trash(&mut self) {
         self.menu = None;
-        if self.doc.as_ref().is_some_and(|d| d.file.is_fresh() && d.edit.text.trim().is_empty()) {
+        // Today's note starts with its day, and is nothing until more is written.
+        if self.doc.as_ref().is_some_and(|d| d.file.is_fresh() && (!d.dirty || d.edit.text.trim().is_empty())) {
             self.leave();
             self.doc = None;
             self.after_removal();
             return;
         }
+        let delete = |library: &mut Library, path: &Path| {
+            let (was, pinned) = (path.to_owned(), library.is_pinned(path));
+            library.trash(path).map(|is| Deleted { was, is, pinned })
+        };
         let gone = if self.doc.is_some() {
-            self.move_open(|library, path| library.trash(path))
+            self.move_open(delete)
         } else {
             let Some(path) = self.on.take() else { return };
-            let gone = self.library.trash(&path);
-            gone.map_err(|e| self.notice = Some(format!("Could not delete the note: {e}"))).ok()
+            delete(&mut self.library, &path).map_err(|e| self.notice = Some(format!("Could not delete the note: {e}"))).ok()
         };
         if let Some(gone) = gone {
-            let title = self.library.find(&gone).map(|n| today::name_now(&n.title)).unwrap_or_default();
+            let title = self.library.find(&gone.is).map(|n| today::name_now(&n.title)).unwrap_or_default();
             self.after_removal();
             self.deleted(title, vec![gone], None);
         }
     }
 
     /// Says what was deleted. It can be put back until something else is said.
-    fn deleted(&mut self, name: String, notes: Vec<PathBuf>, folder: Option<String>) {
-        let short: String = name.chars().take(40).collect();
-        let said = format!("Deleted “{}{}”", short.trim_end(), if short.len() < name.len() { "…" } else { "" });
+    fn deleted(&mut self, name: String, notes: Vec<Deleted>, folder: Option<String>) {
+        let said = format!("Deleted “{}”", shortened(&name));
         self.notice = Some(said.clone());
-        self.undo = Some(Undo { said, notes, folder });
+        self.undo = Some(Undo { said, notes, folder, task: None });
     }
 
     pub fn can_undo(&self) -> bool {
@@ -946,14 +1284,21 @@ impl State {
     /// Puts back what was just deleted.
     pub fn undo(&mut self) {
         let Some(undo) = self.undo.take() else { return };
-        let mut result = undo.notes.iter().try_for_each(|note| self.library.restore(note).map(|_| ()));
+        if let Some((path, todo, day)) = undo.task {
+            self.redate(&path, &todo, &day, "Put back");
+            // Once is enough.
+            self.undo = None;
+            return;
+        }
+        let mut result = undo.notes.iter().try_for_each(|note| {
+            let back = self.library.restore_to(&note.is, &note.was)?;
+            if note.pinned { self.library.pin(&back, true) } else { Ok(()) }
+        });
         if let Some(folder) = undo.folder.filter(|f| !self.library.folders.contains(f)) {
             result = result.and(self.library.create_folder(&folder));
         }
         self.search();
-        if self.screen() == Screen::Today {
-            self.gather();
-        }
+        self.gather_shown();
         self.notice = Some(result.map_or_else(|e| format!("Not everything could be put back: {e}"), |()| "Put back".into()));
     }
 
@@ -983,7 +1328,7 @@ impl State {
                 folder
             }),
             None => {
-                let folder = if within.is_empty() { name } else { format!("{within}/{name}") };
+                let folder = self.library.spelled(&if within.is_empty() { name } else { format!("{within}/{name}") });
                 self.library.create_folder(&folder).map(|()| folder)
             }
         };
@@ -1013,16 +1358,23 @@ impl State {
     }
 
     fn drop_folder(&mut self, folder: &str) {
+        let pinned: Vec<PathBuf> = self.library.notes.iter().filter(|n| self.library.is_pinned(&n.path)).map(|n| n.path.clone()).collect();
         match self.library.delete_folder(folder) {
             Ok((notes, gone)) => {
+                let notes: Vec<Deleted> = notes.into_iter().map(|(was, is)| Deleted { pinned: pinned.contains(&was), was, is }).collect();
                 self.search();
                 if gone {
                     self.filter = folder.rsplit_once('/').map_or(Filter::All, |(above, _)| Filter::Folder(above.to_owned()));
                 }
                 let name = folder.rsplit('/').next().unwrap_or(folder).to_owned();
-                self.deleted(name, notes, Some(folder.to_owned()));
-                if !gone {
-                    self.notice = Some("Its notes were deleted. The folder has other files, so it stays".into());
+                if !gone && notes.is_empty() {
+                    self.notice = Some("The folder has other files, so it stays".into());
+                } else {
+                    self.deleted(name, notes, Some(folder.to_owned()));
+                    if !gone && let Some(undo) = &mut self.undo {
+                        undo.said = "Its notes were deleted. The folder has other files, so it stays".into();
+                        self.notice = Some(undo.said.clone());
+                    }
                 }
             }
             Err(e) => {
@@ -1058,8 +1410,27 @@ impl State {
         }
     }
 
+    /// Restores the note of the Trash that was asked for. The Trash stays, for the next one.
+    pub fn put_back(&mut self) {
+        self.menu = None;
+        let Some(path) = self.on.take() else { return };
+        let title = self.library.find(&path).map(|n| today::name_now(&n.title)).unwrap_or_default();
+        self.notice = Some(match self.library.restore(&path) {
+            Ok(to) => {
+                let folder = self.library.find(&to).map(|n| n.folder.replace('/', " / ")).filter(|f| !f.is_empty());
+                format!("Restored “{}”{}", shortened(&title), folder.map_or(String::new(), |f| format!(" to {f}")))
+            }
+            Err(e) => format!("Could not restore the note: {e}"),
+        });
+        self.search();
+    }
+
+    /// Asks before a deleted note is removed for good: the open one, or the one of the Trash that was
+    /// asked for.
     pub fn ask_purge(&mut self) {
-        if let Some(path) = self.doc.as_ref().filter(|d| d.deleted).map(|d| d.file.path.clone()) {
+        self.menu = None;
+        let path = self.doc.as_ref().map(|d| d.file.path.clone()).or_else(|| self.on.take());
+        if let Some(path) = path.filter(|p| self.library.find(p).is_some_and(|n| n.deleted)) {
             let title = self.library.find(&path).map(|n| today::name_now(&n.title)).unwrap_or_default();
             self.dialog = Some(Dialog::Purge { path, title });
         }
@@ -1076,6 +1447,8 @@ impl State {
         if self.doc.as_ref().is_some_and(|d| d.deleted) {
             self.doc = None;
         }
+        // What was deleted before may be among it.
+        (self.undo, self.notice) = (None, None);
         self.after_removal();
         if let Err(e) = result {
             self.notice = Some(format!("Could not delete: {e}"));
@@ -1105,8 +1478,9 @@ impl State {
         let folder = self.doc.as_ref().and_then(|d| self.library.find(&d.file.path)).map(|n| n.folder.clone()).unwrap_or_default();
         match std::fs::read_to_string(version) {
             Ok(text) if self.leave() => {
-                self.add(&folder, &to_editor(&text), true);
-                if self.save() && self.notice.is_none() {
+                // The note may have been in another folder then.
+                let text = images::rebase(&to_editor(&text), &self.library.root, &self.library.root.join(&folder));
+                if self.add(&folder, &text, true) && self.save() && self.notice.is_none() {
                     self.notice = Some("Earlier version opened as a new note".into());
                 }
             }
@@ -1128,6 +1502,7 @@ impl State {
     }
 
     pub fn zoom_by(&mut self, percent: i64, tx: &mut Tx) {
+        self.fold_places();
         self.config.set_text_size(self.config.text_size() + percent);
         self.said = Some((self.config.text_size(), Instant::now() + SAID_FOR));
         tx.instant();
@@ -1145,7 +1520,7 @@ impl State {
         let kept = move |n: &Note| {
             let kept = match &self.filter {
                 Filter::All | Filter::Trash => true,
-                Filter::Tasks => !n.todo.is_empty(),
+                Filter::Tasks | Filter::Calendar => !n.todo.is_empty(),
                 Filter::Folder(f) => n.folder == *f || n.folder.strip_prefix(f.as_str()).is_some_and(|r| r.starts_with('/')),
                 Filter::Tag(t) => n.tags.contains(t),
             };
@@ -1161,6 +1536,7 @@ impl State {
         let mut changed = false;
         changed |= self.place(tx);
         changed |= update::poll(self, tx);
+        changed |= remind::poll(self, tx);
         if let Some(from) = self.moved.take() {
             table::enter(self, from, tx);
             changed |= self.cell.is_some();
@@ -1174,11 +1550,27 @@ impl State {
         }
         if self.save_at.is_some_and(|at| at <= now) {
             self.save();
+            self.copied = false;
             changed = true;
         }
         if self.refresh_at.is_some_and(|at| at <= now) {
             self.refresh_at = None;
             changed |= self.refresh();
+        }
+        // Another day began while the window was open.
+        if self.has_library() && self.lists_tasks() && self.today.on != ZonedDateTime::now().date() {
+            self.gather();
+            changed = true;
+        }
+        if self.has_library() && self.lists_tasks() {
+            // Seen soon after midnight, also when the computer slept.
+            let clock = ZonedDateTime::now().time();
+            if clock.hour() == 23 && clock.minute() == 59 {
+                tx.wake_after(Duration::from_secs(61 - u64::from(clock.second().unsigned_abs().min(59))));
+            } else {
+                let left = (23 - i32::from(clock.hour())) * 60 + 59 - i32::from(clock.minute());
+                tx.wake_after(Duration::from_secs(60 * u64::from(left.clamp(1, 60).unsigned_abs())));
+            }
         }
         if self.said.is_some_and(|(_, until)| until <= now) {
             self.said = None;

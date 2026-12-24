@@ -3,7 +3,7 @@
 use crate::list::Written;
 use crate::state::{Doc, Menu, State};
 use crate::theme::{self, Theme, style};
-use crate::{editor, icon_button, notice, palette, today, window_buttons, word_button};
+use crate::{FADE, all_notes, editor, icon_button, notice, palette, picture, today, window_buttons, word_button};
 use jiff::ZonedDateTime;
 use rune::{Cursor, Drag, El, Phase, ScrollSpec, Tx, col, icon, row, text};
 
@@ -56,7 +56,9 @@ fn press(_: &mut State, at: &mut Drag, tx: &mut Tx) {
 pub fn view(s: &State, t: &'static Theme, maximized: bool, window: f32, narrow: bool) -> El {
     let mut bar = row().key("bar").w_full().h(48.0).pl(8.0).pr(8.0).gap(2.0).items_center().window_drag();
     let back = icon_button(t, "home", "Back (Esc)", &theme::BACK).on_press(|s: &mut State, tx: &mut Tx| s.back(tx));
-    bar = bar.child(back).child(notice(s, t).pl(8.0).grow(1.0));
+    // From the list, the arrow goes there already.
+    let all = (!s.is_from_list()).then(|| all_notes(t, "Notes, folders, tasks and calendar (Ctrl+Shift+F)"));
+    bar = bar.child(back).children(all).child(notice(s, t).pl(8.0).grow(1.0));
     let deleted = s.doc.as_ref().is_some_and(|d| d.deleted);
     if deleted {
         bar = bar
@@ -83,10 +85,13 @@ pub fn view(s: &State, t: &'static Theme, maximized: bool, window: f32, narrow: 
         // Another note, or the lines after an edit, are in place at once: nothing slides or fades.
         .instant_changes()
         .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(FADE)
         .scroll_margin(40.0)
         .on_scroll_offset_state(editor::on_scroll)
         .cursor(Cursor::Text)
         .on_drag(press)
+        .on_drop_files(picture::dropped)
+        .accepts_extensions(&penguin_core::images::KINDS)
         .child(row().w_full().justify_center().pt(if narrow { 10.0 } else { 34.0 }).pb(120.0).px(side).child(sheet));
     page.child(body)
 }

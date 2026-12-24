@@ -4,8 +4,9 @@
 //! folders they came from, `history/` earlier versions, `images/` pictures, `pins.json` pins,
 //! `today.json` the tasks chosen for today.
 
-use crate::disk::{File, Saved, atomic_write, real, to_editor, unique};
-use crate::{find, images, md};
+use crate::disk::{File, LOCAL_COPY, Saved, atomic_write, real, to_editor, unique};
+use crate::{due, find, images, md};
+use jiff::civil::{Date, DateTime};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -32,6 +33,8 @@ pub struct Note {
     pub tags: Vec<String>,
     /// The tasks not done yet.
     pub todo: Vec<md::Todo>,
+    /// When those with a time are due, each with its place in `todo`.
+    pub times: Vec<(DateTime, usize)>,
     pub modified: SystemTime,
     pub deleted: bool,
     /// Not on disk yet: a new note that is still empty.
@@ -50,6 +53,8 @@ pub struct Library {
     plan: Vec<Planned>,
     /// When a version of each note was last kept.
     kept: HashMap<PathBuf, Instant>,
+    /// A note had other tasks than were known when one of them was written.
+    news: bool,
 }
 
 /// A task chosen for today: the key of its note, and its words.
@@ -126,6 +131,16 @@ fn name_on(title: &str, windows: bool) -> String {
     }
     let device = if windows && windows_refuses(stem) { "_" } else { "" };
     format!("{device}{}.md", if stem.is_empty() { "New Note" } else { stem })
+}
+
+/// Whether two tasks have much the same words: the start and the end they share are over half of
+/// the shorter one.
+fn is_alike(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let short = a.len().min(b.len());
+    let start = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
+    let end = a.iter().rev().zip(b.iter().rev()).take(short - start).take_while(|(a, b)| a == b).count();
+    (start + end) * 2 > short
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -208,7 +223,7 @@ impl Library {
         self.sort();
         let changed = before != self.notes || folders != self.folders || unreadable != self.unreadable || pins != self.pins || plan != self.plan;
         (self.folders, self.unreadable, self.pins, self.plan) = (folders, unreadable, pins, plan);
-        Ok(changed)
+        Ok(std::mem::take(&mut self.news) || changed)
     }
 
     /// Reads note files. Gives back the path of each that
@@ -227,7 +242,9 @@ impl Library {
         let deleted = path.starts_with(&trash);
         let folder = path.parent().map(|p| relative(p, if deleted { &trash } else { &self.root })).unwrap_or_default();
         let s = md::summary(text, &stem);
-        Note { path, folder, title: s.title, preview: s.preview, tags: s.tags, todo: s.todo, modified, deleted, unsaved: false, size }
+        let time = |task: &md::Todo| due::due(&task.label).and_then(|due| Some(due.day.to_datetime(due.time?)));
+        let times = s.todo.iter().enumerate().filter_map(|(i, task)| Some((time(task)?, i))).collect();
+        Note { path, folder, title: s.title, preview: s.preview, tags: s.tags, todo: s.todo, times, modified, deleted, unsaved: false, size }
     }
 
     fn sort(&mut self) {
@@ -272,17 +289,36 @@ impl Library {
 
     /// Creates `folder` and those above it, never through a link out of the library.
     fn make_folder(&self, folder: &Path) -> io::Result<()> {
+        if !self.root.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "the notes folder is not there"));
+        }
         if let Some(there) = folder.ancestors().find(|d| d.symlink_metadata().is_ok()) {
             self.check_folder(there)?;
         }
         fs::create_dir_all(folder)
     }
 
+    /// Keeps a picture in the library and returns its name there.
+    pub fn keep_image(&self, bytes: &[u8], kind: &str) -> io::Result<String> {
+        let (name, folder) = (images::name_of(bytes, kind), self.own("images"));
+        self.make_folder(&folder)?;
+        let path = folder.join(&name);
+        if !path.is_file() {
+            atomic_write(&path, bytes)?;
+        }
+        Ok(name)
+    }
+
     /// Lists an empty note in `folder`. It reaches the disk with its first text.
     pub fn create(&mut self, folder: &str) -> io::Result<File> {
+        self.create_called(folder, "New Note")
+    }
+
+    /// The same for a note whose file is to be called `name`. One called after a day stays so.
+    pub fn create_called(&mut self, folder: &str, name: &str) -> io::Result<File> {
         let dir = self.at(folder);
         self.check_folder(&dir)?;
-        let path = unique(dir.join("New Note.md"));
+        let path = unique(dir.join(format!("{name}.md")));
         let mut note = self.note(path.clone(), "", SystemTime::now(), 0);
         note.unsaved = true;
         self.notes.retain(|n| n.path != path);
@@ -302,8 +338,14 @@ impl Library {
     pub fn save(&mut self, file: &mut File, text: &str) -> io::Result<Saved> {
         let (old, fresh) = (file.path.clone(), file.is_fresh());
         if fresh {
-            self.check_folder(file.path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-            file.path = file.path.with_file_name(file_name(&md::summary(text, "").title));
+            if !text.trim().is_empty() {
+                // Its folder may be gone since.
+                self.make_folder(file.path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+            }
+            let of_day = file.path.file_stem().is_some_and(|stem| stem.to_string_lossy().parse::<Date>().is_ok());
+            if !of_day {
+                file.path = file.path.with_file_name(file_name(&md::summary(text, "").title));
+            }
         }
         let saved = file.save(text, |path| self.keep_version(path));
         if !matches!(saved, Ok(Saved::Written | Saved::Copy(_))) {
@@ -317,13 +359,36 @@ impl Library {
         saved
     }
 
+    /// Compares the tasks a file holds, before it is written, with those known. Others are news to
+    /// the next `refresh`, which would find the file as it was written here.
+    fn see(&mut self, note: &Path, text: &str) {
+        let known = self.find(note).map(|n| n.todo.iter().map(|t| t.label.clone()).collect::<Vec<_>>());
+        let now = || md::summary(text, "").todo.into_iter().map(|t| t.label).collect::<Vec<_>>();
+        self.news |= known.is_some_and(|known| known != now());
+    }
+
     /// Ticks or unticks a task of a note that is not open. Returns false when the task is gone.
     pub fn tick(&mut self, note: &Path, task: &md::Todo, done: bool) -> io::Result<bool> {
         let mut file = File::open(note)?;
         let mut text = file.text();
         let Some(change) = md::tick(&text, task, done) else { return Ok(false) };
+        self.see(note, &text);
         text.replace_range(change.range, &change.text);
         self.save(&mut file, &text).map(|_| true)
+    }
+
+    /// Writes `day` where a task of a note that is not open has its day. Returns the task as it is
+    /// now and what was written there, or `None` when the task or its day is not found.
+    pub fn redate(&mut self, note: &Path, task: &md::Todo, day: &str) -> io::Result<Option<(md::Todo, String)>> {
+        let mut file = File::open(note)?;
+        let mut text = file.text();
+        let Some(change) = md::redate(&text, task, day) else { return Ok(None) };
+        self.see(note, &text);
+        let (at, old) = (change.range.start, text[change.range.clone()].to_owned());
+        text.replace_range(change.range, &change.text);
+        let task = md::summary(&text, "").todo.into_iter().rfind(|t| t.at <= at);
+        self.save(&mut file, &text)?;
+        Ok(task.map(|task| (task, old)))
     }
 
     fn history(&self, note: &Path) -> PathBuf {
@@ -402,16 +467,20 @@ impl Library {
     }
 
     /// Keeps tasks of the note `key` chosen when their words are edited. The one in the same place
-    /// is the same task, as long as there are as many as before.
+    /// is the same task while there are as many as before, and else a new one with much the same words.
     fn reword(&mut self, key: &str, old: &[md::Todo], new: &[md::Todo]) {
-        if self.plan.is_empty() || old.len() != new.len() {
+        if self.plan.is_empty() {
             return;
         }
         let gone = |label: &str| !new.iter().any(|t| t.label == label);
+        let mut added: Vec<&str> = new.iter().map(|t| t.label.as_str()).filter(|l| !old.iter().any(|t| t.label == *l)).collect();
         let mut plan = self.plan.clone();
-        for (was, is) in old.iter().zip(new).filter(|(was, _)| gone(&was.label)) {
-            if let Some(task) = plan.iter_mut().find(|t| t.0 == key && t.1 == was.label) {
-                task.1 = is.label.clone();
+        for (i, was) in old.iter().enumerate().filter(|(_, was)| gone(&was.label)) {
+            let Some(task) = plan.iter_mut().find(|t| t.0 == key && t.1 == was.label) else { continue };
+            if old.len() == new.len() {
+                task.1 = new[i].label.clone();
+            } else if let Some(at) = added.iter().position(|l| is_alike(&was.label, l)) {
+                task.1 = added.swap_remove(at).to_owned();
             }
         }
         // The note is safe either way; only the choice is lost if this fails.
@@ -423,6 +492,7 @@ impl Library {
         let path = self.root.join(format!("{day}.md"));
         let mut file = if path.symlink_metadata().is_ok() { File::open(&path)? } else { File::fresh(path) };
         let mut text = if file.is_fresh() { format!("{day}\n\n") } else { file.text() };
+        self.see(&file.path, &text);
         text += md::gap(&text, true);
         let at = text.len();
         text += &format!("- [ ] {words}\n");
@@ -430,6 +500,15 @@ impl Library {
         let task = task.ok_or_else(|| invalid("today's note ends in code that is not closed"))?;
         self.save(&mut file, &text)?;
         Ok((file.path, task))
+    }
+
+    /// Whether a note is the version kept beside one that was changed elsewhere at the same time,
+    /// while both are there.
+    pub fn is_local_copy(&self, note: &Path) -> bool {
+        let stem = note.file_stem().unwrap_or_default().to_string_lossy();
+        let Some((name, rest)) = stem.rsplit_once(LOCAL_COPY) else { return false };
+        let numbered = rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok());
+        numbered && self.find(&note.with_file_name(format!("{name}.md"))).is_some()
     }
 
     pub fn is_pinned(&self, path: &Path) -> bool {
@@ -456,7 +535,7 @@ impl Library {
         }
         let text = fs::read_to_string(note)?;
         let target = unique(to.to_owned());
-        let moved = images::rebase(&text, &self.root, folder);
+        let moved = if note.parent() == Some(folder) { text.clone() } else { images::rebase(&text, &self.root, folder) };
         if moved == text {
             fs::rename(note, &target)?;
         } else {
@@ -496,7 +575,7 @@ impl Library {
         self.relocate(note, &note.with_file_name(name))
     }
 
-    /// Moves a note to Recently Deleted.
+    /// Moves a note to the Trash.
     pub fn trash(&mut self, note: &Path) -> io::Result<PathBuf> {
         let inside = note.strip_prefix(&self.root).map_err(|_| invalid("not a note of this library"))?;
         if note.starts_with(self.trash_root()) {
@@ -507,13 +586,36 @@ impl Library {
 
     /// Moves a deleted note back to the folder it came from.
     pub fn restore(&mut self, note: &Path) -> io::Result<PathBuf> {
+        let inside = note.strip_prefix(self.trash_root()).map_err(|_| invalid("this note is not deleted"))?;
+        self.restore_to(note, &self.root.join(inside))
+    }
+
+    /// Moves a deleted note back to where it was. In the Trash it may have got another name.
+    pub fn restore_to(&mut self, note: &Path, to: &Path) -> io::Result<PathBuf> {
         let trash = self.trash_root();
-        let inside = note.strip_prefix(&trash).map_err(|_| invalid("this note is not deleted"))?;
-        let to = self.root.join(inside);
-        let restored = self.relocate(note, &to)?;
+        let inside = to.strip_prefix(&self.root).map_err(|_| invalid("not a note of this library"))?;
+        if !note.starts_with(&trash) {
+            return Err(invalid("this note is not deleted"));
+        }
+        let restored = self.relocate(note, to)?;
         self.remove_empty(note.parent(), &trash);
         self.list_folders(inside.parent());
         Ok(restored)
+    }
+
+    /// `folder` with the part of it that is there written as it is there: "work/New" is in "Work".
+    pub fn spelled(&self, folder: &str) -> String {
+        let ends = folder.char_indices().rev().filter(|(_, c)| *c == '/').map(|(at, _)| at);
+        for end in std::iter::once(folder.len()).chain(ends) {
+            let (part, rest) = folder.split_at(end);
+            if self.folders.iter().any(|f| f == part) {
+                break;
+            }
+            if let Some(there) = self.folders.iter().find(|f| f.to_lowercase() == part.to_lowercase()) {
+                return format!("{there}{rest}");
+            }
+        }
+        folder.to_owned()
     }
 
     /// Adds `folder` and those above it to the list of folders.
@@ -603,9 +705,9 @@ impl Library {
         Ok((new, moved))
     }
 
-    /// Moves the notes of a folder to Recently Deleted and removes it. Returns where they went, and
+    /// Moves the notes of a folder to the Trash and removes it. Returns where each was and went, and
     /// whether the folder is gone: one that holds other files stays.
-    pub fn delete_folder(&mut self, folder: &str) -> io::Result<(Vec<PathBuf>, bool)> {
+    pub fn delete_folder(&mut self, folder: &str) -> io::Result<(Vec<(PathBuf, PathBuf)>, bool)> {
         if folder_name(folder).as_deref() != Some(folder) {
             return Err(invalid("not a folder of this library"));
         }
@@ -613,7 +715,7 @@ impl Library {
         self.check_folder(&dir)?;
         let notes: Vec<PathBuf> =
             self.notes.iter().filter(|n| !n.deleted && !n.unsaved && Self::is_within(&n.folder, folder)).map(|n| n.path.clone()).collect();
-        let trashed = notes.iter().map(|path| self.trash(path)).collect::<io::Result<Vec<_>>>();
+        let trashed = notes.iter().map(|path| Ok((path.clone(), self.trash(path)?))).collect::<io::Result<Vec<_>>>();
         if trashed.is_ok() {
             // The deepest first. Only empty ones can be removed.
             let mut inside: Vec<&String> = self.folders.iter().filter(|f| Self::is_within(f, folder)).collect();
@@ -635,7 +737,7 @@ impl Library {
         Ok(copy)
     }
 
-    /// Deletes a note in Recently Deleted from the disk, with its earlier versions.
+    /// Deletes a note in the Trash from the disk, with its earlier versions.
     pub fn purge(&mut self, note: &Path) -> io::Result<()> {
         let trash = self.trash_root();
         if !note.starts_with(&trash) || note.components().any(|c| c == Component::ParentDir) {
@@ -679,7 +781,7 @@ impl Library {
         let words = find::words(query);
         let found = |n: &'a Note| {
             let text = if n.unsaved { String::new() } else { fs::read_to_string(&n.path).unwrap_or_default() };
-            let small = text.to_lowercase();
+            let small = md::searched(&text);
             let name = format!("{}\n{}", n.title, n.path.file_stem().unwrap_or_default().to_string_lossy()).to_lowercase();
             let holds = words.iter().all(|w| find::holds(&small, w) || find::holds(&name, w));
             holds.then(|| Found { note: n, line: found_line(&text, &small, &words) })
@@ -780,7 +882,7 @@ mod tests {
         let (trashed, gone) = lib.delete_folder("Work").unwrap();
         assert!(gone && trashed.len() == 2 && lib.folders == ["Files"]);
         for note in trashed {
-            lib.restore(&note).unwrap();
+            lib.restore(&note.1).unwrap();
         }
         assert_eq!((read(&root, "Work/a.md").as_str(), read(&root, "Work/In/b.md").as_str()), ("a", "b"));
         let (_, gone) = lib.delete_folder("Files").unwrap();
@@ -1014,6 +1116,14 @@ mod tests {
     }
 
     #[test]
+    fn a_local_copy_is_told_apart_while_the_other_version_is_there() {
+        let files = ["a.md", "a (local copy).md", "a (local copy) 2.md", "b (local copy).md", "a (local copy) x.md", " (local copy).md"];
+        let (_, lib) = library("local-copy", &files.map(|f| (f, "x")));
+        let copies: Vec<&str> = files.into_iter().filter(|f| lib.is_local_copy(&lib.root.join(f))).collect();
+        assert_eq!(copies, ["a (local copy).md", "a (local copy) 2.md"]);
+    }
+
+    #[test]
     fn a_copy_is_the_same_to_the_byte() {
         let (root, mut lib) = library("copy", &[("a.md", "\u{feff}one\r\ntwo\n")]);
         let copy = lib.duplicate(&lib.root.join("a.md")).unwrap();
@@ -1080,5 +1190,67 @@ mod tests {
         assert!(lib.create("Out").is_err());
         assert_eq!((read(&root, "Work/a.md").as_str(), fs::read_dir(&outside).unwrap().count()), ("a", 0));
         fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn a_chosen_task_stays_chosen_when_it_is_edited_and_others_are_added() {
+        let (_root, mut lib) = library("reword", &[("a.md", "- [ ] call Bo\n")]);
+        let path = lib.root.join("a.md");
+        let mut file = File::open(&path).unwrap();
+        lib.set_plan(vec![("a.md".into(), "call Bo".into())]).unwrap();
+        lib.save(&mut file, "- [ ] call Bob\n- [ ] buy milk\n").unwrap();
+        assert_eq!(lib.plan(), [("a.md".to_owned(), "call Bob".to_owned())]);
+        lib.save(&mut file, "- [x] call Bob\n- [ ] eggs\n- [ ] milk\n- [ ] tea\n").unwrap();
+        assert!(lib.plan().iter().all(|t| t.1 == "call Bob"), "another task was never chosen");
+    }
+
+    #[test]
+    fn a_note_of_a_day_keeps_its_file_name_whatever_its_title_becomes() {
+        let (_root, mut lib) = library("day-name", &[]);
+        let mut file = lib.create_called("", "2026-12-24").unwrap();
+        lib.save(&mut file, "2026-12-24 Christmas Eve\n\nwords").unwrap();
+        assert_eq!(file.path, lib.root.join("2026-12-24.md"));
+    }
+
+    #[test]
+    fn a_new_note_is_saved_though_its_folder_was_removed() {
+        let (root, mut lib) = library("folder-gone", &[("Work/a.md", "a")]);
+        let mut file = lib.create("Work").unwrap();
+        fs::remove_dir_all(lib.at("Work")).unwrap();
+        lib.save(&mut file, " ").unwrap();
+        assert!(!lib.at("Work").exists(), "nothing was written");
+        lib.save(&mut file, "words").unwrap();
+        assert_eq!(read(&root, "Work/words.md"), "words");
+    }
+
+    #[test]
+    fn a_task_added_elsewhere_is_news_though_the_note_was_written_here_since() {
+        let (_root, mut lib) = library("news", &[("a.md", "- [ ] one\n- [ ] two\n")]);
+        let path = lib.root.join("a.md");
+        let one = lib.find(&path).unwrap().todo[0].clone();
+        fs::write(&path, "- [ ] one\n- [ ] two\n- [ ] three\n").unwrap();
+        assert!(lib.tick(&path, &one, true).unwrap());
+        assert!(lib.refresh().unwrap());
+        assert!(!lib.refresh().unwrap(), "it is said once");
+    }
+
+    #[test]
+    fn a_deleted_note_goes_back_to_its_own_name() {
+        let (root, mut lib) = library("own-name", &[("a.md", "first")]);
+        let path = lib.root.join("a.md");
+        lib.trash(&path).unwrap();
+        fs::write(&path, "second").unwrap();
+        lib.refresh().unwrap();
+        let gone = lib.trash(&path).unwrap();
+        lib.restore_to(&gone, &path).unwrap();
+        assert_eq!(read(&root, "a.md"), "second");
+    }
+
+    #[test]
+    fn a_folder_typed_with_other_capitals_is_the_one_that_is_there() {
+        let (_root, lib) = library("capitals", &[("Work/In/a.md", "a")]);
+        for (typed, is) in [("work/Trips", "Work/Trips"), ("WORK/in/New", "Work/In/New"), ("Work/New", "Work/New"), ("Home/x", "Home/x"), ("work", "Work")] {
+            assert_eq!(lib.spelled(typed), is);
+        }
     }
 }

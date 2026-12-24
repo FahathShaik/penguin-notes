@@ -1,6 +1,7 @@
 //! What a note's Markdown means for drawing it. Nothing here changes the text: every result is a
 //! byte range of it, and the few editing rules return a replacement for the caller to apply.
 
+use crate::{due, images};
 use rune_markdown::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
@@ -73,6 +74,10 @@ pub struct Parsed {
     pub tasks: Vec<Task>,
     pub tables: Vec<Table>,
     pub code: Vec<Bytes>,
+    /// Pictures that are files, and their addresses, in order. None are in tables.
+    pub images: Vec<(Bytes, String)>,
+    /// The words that lead to an address that can be opened, and the address, in order.
+    pub links: Vec<(Bytes, String)>,
 }
 
 /// A line's block marker: what it is, and how many bytes it takes.
@@ -119,6 +124,67 @@ fn tag_ranges(text: &str, within: Bytes, mut found: impl FnMut(Bytes)) {
     }
 }
 
+/// Whether `url` is one a browser or a mail program opens.
+fn opens(url: &str) -> bool {
+    let after = |scheme: &str| url.get(..scheme.len()).filter(|s| s.eq_ignore_ascii_case(scheme)).map(|s| &url[s.len()..]);
+    let named = ["https://", "http://", "mailto:"].iter().find_map(|s| after(s));
+    named.is_some_and(|rest| rest.starts_with(|c: char| c.is_alphanumeric() || c == '[')) && !url.contains(char::is_whitespace)
+}
+
+/// The addresses written as they are in `line`, without the comma or bracket after one, each with
+/// what it opens.
+pub fn addresses(line: &str) -> Vec<(Bytes, String)> {
+    let mut found: Vec<(Bytes, String)> = Vec::new();
+    let small = line.to_ascii_lowercase();
+    let starts = small.char_indices().filter(|&(at, c)| {
+        let rest = &small[at..];
+        matches!(c, 'h' | 'w') && (rest.starts_with("https://") || rest.starts_with("http://") || rest.starts_with("www."))
+    });
+    for (at, _) in starts {
+        let within = found.last().is_some_and(|f| at < f.0.end);
+        if within || line[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+            continue;
+        }
+        let rest = &line[at..];
+        let mut url = &rest[..rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`' | '|')).unwrap_or(rest.len())];
+        while let Some(last) = url.chars().next_back() {
+            // A bracket that was opened in it is a part of it.
+            let open = |a: char, b: char| last == b && url.matches(b).count() > url.matches(a).count();
+            let after = matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | '~' | '،' | '؛' | '؟' | '…' | '’' | '”');
+            if !after && !open('(', ')') && !open('[', ']') && !open('{', '}') {
+                break;
+            }
+            url = &url[..url.len() - last.len_utf8()];
+        }
+        let web = small[at..].starts_with("www.");
+        let whole = if web { format!("https://{url}") } else { url.to_owned() };
+        if opens(&whole) && (!web || url[4.min(url.len())..].contains('.')) {
+            found.push((at..at + url.len(), whole));
+        }
+    }
+    found
+}
+
+/// Whether an address in a note is of a picture that is a file, not one of the web.
+fn is_picture(address: &str) -> bool {
+    !address.contains(':') && images::kind(address).is_some()
+}
+
+/// `text` in small letters for searching, line by line the same, without the names of its pictures:
+/// nobody sees those.
+pub fn searched(text: &str) -> String {
+    if !text.contains("](") {
+        return text.to_lowercase();
+    }
+    let (mut kept, mut at) = (String::with_capacity(text.len()), 0);
+    for (range, _) in parse(text).images {
+        kept += &text[at..range.start];
+        at = range.end;
+    }
+    kept += &text[at..];
+    kept.to_lowercase()
+}
+
 /// The words between two "==" in `line`, without them. As in "a == b", a sign with a space inside it
 /// is none.
 fn marked(line: &str) -> Vec<Bytes> {
@@ -148,6 +214,9 @@ pub fn parse(text: &str) -> Parsed {
     // Open inline elements: what they are, their range, and where their content runs.
     let mut open: Vec<(Look, Bytes, Bytes)> = Vec::new();
     let mut in_code = false;
+    let mut address = None;
+    // Pictures can be in the words for another one.
+    let mut pictures = 0;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         let content = !matches!(event, Event::Start(_) | Event::End(_));
         if content {
@@ -183,7 +252,18 @@ pub fn parse(text: &str) -> Parsed {
                     row.push(start..end);
                 }
             }
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                pictures += 1;
+                let in_table = out.tables.last().is_some_and(|t| t.range.contains(&range.start));
+                if pictures == 1 && !in_table && !range.is_empty() && !text[range.clone()].contains('\n') && is_picture(&dest_url) {
+                    out.images.push((range, dest_url.to_string()));
+                }
+            }
+            Event::End(TagEnd::Image) => pictures -= 1,
             Event::Start(tag) => {
+                if let Tag::Link { dest_url, .. } = &tag {
+                    address = Some(dest_url.to_string());
+                }
                 let look = match tag {
                     Tag::Strong => Look::Strong,
                     Tag::Emphasis => Look::Emphasis,
@@ -203,6 +283,11 @@ pub fn parse(text: &str) -> Parsed {
                     outer.start = outer.start.min(whole.start);
                     outer.end = outer.end.max(whole.end);
                 }
+                if look == Look::Link
+                    && let Some(url) = address.take().filter(|url| opens(url))
+                {
+                    out.links.push((inner.clone(), url));
+                }
                 out.looks.push((inner.clone(), look));
                 let markers = [whole.start..inner.start, inner.end..whole.end];
                 out.inlines.push(Inline { whole, markers: markers.into_iter().filter(|r| !r.is_empty()).collect() });
@@ -216,7 +301,7 @@ pub fn parse(text: &str) -> Parsed {
                     out.inlines.push(Inline { markers: vec![range.start..inner.start, inner.end..range.end], whole: range });
                 }
             }
-            Event::Text(_) if !in_code && !open.iter().any(|o| o.0 == Look::Link) => {
+            Event::Text(_) if !in_code && pictures == 0 && !open.iter().any(|o| o.0 == Look::Link) => {
                 tag_ranges(text, range, |r| out.looks.push((r, Look::Tag)));
             }
             _ => {}
@@ -224,6 +309,7 @@ pub fn parse(text: &str) -> Parsed {
     }
 
     let (mut start, mut code, mut table) = (0, 0, 0);
+    let mut bare: Vec<(Bytes, String)> = Vec::new();
     for raw in text.split('\n') {
         let line = start..start + raw.len();
         while out.code.get(code).is_some_and(|r| r.end < line.start) {
@@ -242,6 +328,16 @@ pub fn parse(text: &str) -> Parsed {
             marker(raw)
         };
         let marker = start..start + len;
+        if block != Block::Code && (raw.contains("://") || raw.contains("www.") || raw.contains("WWW.")) {
+            for (r, url) in addresses(raw) {
+                let r = start + r.start..start + r.end;
+                // One in code is code, and one in a link is that link's.
+                let taken = |i: &Inline| i.whole.start < r.end && r.start < i.whole.end && text[i.whole.clone()].starts_with(['`', '[', '<']);
+                if !out.inlines.iter().any(taken) {
+                    bare.push((r, url));
+                }
+            }
+        }
         if block != Block::Code && raw.contains("==") && !out.tables.get(table).is_some_and(|t| within(&t.range)) {
             for inner in marked(raw) {
                 let inner = start + inner.start..start + inner.end;
@@ -275,6 +371,17 @@ pub fn parse(text: &str) -> Parsed {
         }
         out.lines.push(Line { start, block, marker });
         start = line.end + 1;
+    }
+    if !bare.is_empty() {
+        // The end of an address after "#" is no tag.
+        let within = |tag: &Bytes| {
+            let next = bare.partition_point(|b| b.0.end <= tag.start);
+            bare.get(next).is_some_and(|b| b.0.start < tag.end)
+        };
+        out.looks.retain(|(r, look)| *look != Look::Tag || !within(r));
+        out.looks.extend(bare.iter().map(|b| (b.0.clone(), Look::Link)));
+        out.links.extend(bare);
+        out.links.sort_by_key(|l| l.0.start);
     }
     out
 }
@@ -530,7 +637,7 @@ pub struct Todo {
 
 /// Every hidden inline sign of a text, in order. They never overlap.
 fn signs(parsed: &Parsed) -> Vec<Bytes> {
-    let mut signs: Vec<Bytes> = parsed.inlines.iter().flat_map(|i| i.markers.iter().cloned()).collect();
+    let mut signs: Vec<Bytes> = parsed.inlines.iter().flat_map(|i| i.markers.iter().cloned()).chain(parsed.images.iter().map(|i| i.0.clone())).collect();
     signs.sort_unstable_by_key(|m| m.start);
     signs
 }
@@ -556,12 +663,32 @@ pub fn plain(line: &str) -> String {
 /// The change that ticks or unticks `task`. The note may have been edited since it was listed, so
 /// the task is looked for where it was and then by its words. `None` when it is gone.
 pub fn tick(text: &str, task: &Todo, done: bool) -> Option<Change> {
-    let parsed = parse(text);
+    let found = listed(text, task, !done)?;
+    Some(Change { range: found.mark, text: if done { "x" } else { " " }.to_owned() })
+}
+
+/// The change that writes `day` where the open `task` has its day.
+pub fn redate(text: &str, task: &Todo, day: &str) -> Option<Change> {
+    let label = listed(text, task, false)?.label;
+    // A link's address can have a date too.
+    let mut shown = text[label.clone()].to_owned().into_bytes();
+    for sign in signs(&parse(text)).iter().filter(|m| label.start <= m.start && m.end <= label.end) {
+        shown[sign.start - label.start..sign.end - label.start].fill(b' ');
+    }
+    let shown = String::from_utf8(shown).ok()?;
+    let (here, said) = (due::due(&shown)?, due::due(&task.label)?);
+    let range = label.start + here.range.start..label.start + here.range.end;
+    // Signs in the middle of a date can hide a part of it.
+    let same = (here.day, here.time) == (said.day, said.time) && shown[here.range.clone()] == text[range.clone()];
+    same.then(|| Change { range, text: day.to_owned() })
+}
+
+fn listed(text: &str, task: &Todo, done: bool) -> Option<Task> {
+    let mut parsed = parse(text);
     let signs = signs(&parsed);
-    let mut same = parsed.tasks.iter().filter(|t| t.done != done && words(text, &signs, t.label.clone()) == task.label);
-    let first = same.clone().next();
-    let found = same.find(|t| t.at == task.at).or(first)?;
-    Some(Change { range: found.mark.clone(), text: if done { "x" } else { " " }.to_owned() })
+    parsed.tasks.retain(|t| t.done == done && words(text, &signs, t.label.clone()) == task.label);
+    let at = parsed.tasks.iter().position(|t| t.at == task.at).unwrap_or(0);
+    (at < parsed.tasks.len()).then(|| parsed.tasks.swap_remove(at))
 }
 
 /// What goes between the end of `text` and more of it: a paragraph, or an item that goes on with
@@ -798,6 +925,33 @@ mod tests {
     }
 
     #[test]
+    fn an_address_ends_where_the_sentence_goes_on() {
+        let links = |text: &str| parse(text).links.into_iter().map(|(r, url)| (text[r].to_owned(), url)).collect::<Vec<_>>();
+        for (text, address) in [
+            ("- Website: https://a.github.io/b/", "https://a.github.io/b/"),
+            ("see https://x.y, or", "https://x.y"),
+            ("(at http://x.y/a_(b).)", "http://x.y/a_(b)"),
+            ("**https://x.y/a?b=1&c=[2]#d-e**", "https://x.y/a?b=1&c=[2]#d-e"),
+            ("موقع https://x.y/أ، ثم", "https://x.y/أ"),
+            ("<https://x.y>", "https://x.y"),
+            ("# Title HTTPS://X.Y!", "HTTPS://X.Y"),
+        ] {
+            assert_eq!(links(text), [(address.to_owned(), address.to_owned())], "{text}");
+            assert!(!parse(text).looks.iter().any(|l| l.1 == Look::Tag), "{text}");
+        }
+        assert_eq!(links("www.x.y/z."), [("www.x.y/z".to_owned(), "https://www.x.y/z".to_owned())]);
+        assert_eq!(
+            links("[Bo](mailto:bo@x.y) and [a https://b.c](https://x.y)").iter().map(|l| l.1.as_str()).collect::<Vec<_>>(),
+            ["mailto:bo@x.y", "https://x.y"]
+        );
+        for text in ["https://", "`https://x.y`", "```\nhttps://x.y\n```", "[x](Other.md)", "[x](file:///etc/x)", "xhttps://x.y", "www.", "www.x", "http://."] {
+            assert_eq!(links(text), [], "{text}");
+        }
+        assert_eq!(links("https://a.b\n\n#tag https://c.d #more").len(), 2);
+        assert_eq!(parse("https://a.b\n\n#tag https://c.d/?#x #more").looks.iter().filter(|l| l.1 == Look::Tag).count(), 2);
+    }
+
+    #[test]
     fn return_on_an_empty_item_leaves_the_list() {
         assert_eq!(apply("- a\n- ", on_return("- a\n- ", 6).unwrap()), "- a\n");
         assert_eq!(on_return("plain", 5), None);
@@ -925,5 +1079,21 @@ mod tests {
         assert_eq!(at("- [x] call **Bo**", 1, true), None, "already done");
         assert_eq!(at("- [x] call **Bo**", 1, false), Some(3));
         assert_eq!(at("nothing", 1, true), None);
+    }
+
+    #[test]
+    fn a_day_with_signs_around_it_is_changed_and_nothing_else() {
+        for (text, now) in [
+            ("- [ ] Call Bo **2026-12-23**, 3:00 PM", "- [ ] Call Bo **2026-12-25**, 3:00 PM"),
+            ("- [ ] Call Bo `2026-12-23` 15:30", "- [ ] Call Bo `2026-12-25` 15:30"),
+            ("- [ ] See [Bo 2026-12-23](day.md) at 3pm", "- [ ] See [Bo 2026-12-25](day.md) at 3pm"),
+            ("- [ ] Book [flight 2026-12-23](https://fly.example/?date=2026-12-23)", "- [ ] Book [flight 2026-12-25](https://fly.example/?date=2026-12-23)"),
+        ] {
+            let task = summary(text, "").todo.remove(0);
+            let change = redate(text, &task, "2026-12-25").unwrap();
+            let mut said = text.to_owned();
+            said.replace_range(change.range, &change.text);
+            assert_eq!(said, now);
+        }
     }
 }

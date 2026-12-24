@@ -55,10 +55,13 @@ impl Window {
         self.press(&self.row(name));
     }
 
+    /// Goes to a place in the sidebar, or in the menu of a narrow window.
     fn place(&mut self, key: &str) {
         self.browse();
-        self.press("places");
-        self.settle();
+        if self.rt.presented("side").is_none() {
+            self.press("places");
+            self.settle();
+        }
         self.press(key);
         self.settle();
     }
@@ -366,6 +369,9 @@ const CTRL: Mods = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::N
 const LINE_ENDS: [(Key, Mods); 2] =
     if cfg!(target_os = "macos") { [(Key::Left, CTRL), (Key::Right, CTRL)] } else { [(Key::Home, Mods::NONE), (Key::End, Mods::NONE)] };
 
+/// The key that goes back. On a Mac, Option with an arrow moves by words.
+const BACK: (Key, Mods) = if cfg!(target_os = "macos") { (Key::Command('['), CTRL) } else { (Key::Left, Mods { alt: true, ..Mods::NONE }) };
+
 #[test]
 fn the_first_run_asks_for_a_folder_and_opens_nothing() {
     let settings = std::env::temp_dir().join(format!("penguin-first-{}", std::process::id()));
@@ -467,7 +473,7 @@ fn search_opens_the_first_match_on_enter_and_clears_on_escape() {
 }
 
 #[test]
-fn a_folder_chosen_in_the_places_menu_shows_only_its_notes() {
+fn a_folder_chosen_in_the_sidebar_shows_only_its_notes() {
     let mut w = Window::open("places", "home");
     fs::create_dir(w.root.join("Work")).unwrap();
     fs::write(w.root.join("Work/Job.md"), "job #office").unwrap();
@@ -492,7 +498,7 @@ fn an_unused_new_note_vanishes() {
 }
 
 #[test]
-fn a_note_goes_to_recently_deleted_is_locked_there_and_comes_back() {
+fn a_note_goes_to_the_trash_is_locked_there_and_comes_back() {
     let mut w = Window::open("bin", "- [ ] keep me");
     w.press("more");
     w.settle();
@@ -541,6 +547,159 @@ fn nothing_is_deleted_for_good_without_a_yes() {
     w.press("confirm");
     w.settle();
     assert!(!gone.exists() && w.rt.state.library.notes.is_empty());
+}
+
+impl Window {
+    /// Presses a button of a note's row in the list.
+    fn press_in(&mut self, name: &str, button: &str) {
+        let row = self.row(name);
+        let all = self.rt.elements();
+        let path = all.iter().find(|e| e.key.as_deref() == Some(&row)).unwrap().path.clone() + "/";
+        let [x, y, w, h] = all.iter().find(|e| e.path.starts_with(&path) && e.key.as_deref() == Some(button)).unwrap().rect;
+        self.press_at(x + w / 2.0, y + h / 2.0);
+        self.settle();
+    }
+}
+
+#[test]
+fn notes_are_restored_and_removed_in_the_trash_one_by_one() {
+    let mut w = Window::today("trash-rows", "top");
+    fs::create_dir_all(w.root.join(".penguin/trash/Work")).unwrap();
+    fs::write(w.root.join(".penguin/trash/Work/Plan.md"), "Plan").unwrap();
+    fs::write(w.root.join(".penguin/trash/Old.md"), "Old").unwrap();
+    w.wait();
+    w.place("trash");
+    w.press_in(".penguin/trash/Work/Plan.md", "put-back");
+    assert!(w.root.join("Work/Plan.md").is_file());
+    assert_eq!((w.notice(), &w.rt.state.filter), ("Restored “Plan” to Work", &Filter::Trash));
+    // Removing one asks first.
+    let old = w.root.join(".penguin/trash/Old.md");
+    for answer in ["cancel", "confirm"] {
+        assert!(old.exists());
+        w.press_in(".penguin/trash/Old.md", "purge-row");
+        w.press(answer);
+        w.settle();
+    }
+    assert!(!old.exists() && w.rt.state.filter == Filter::Trash);
+    assert!(texts(&w).contains_key("The Trash is empty") && w.rt.presented("empty").is_none());
+}
+
+#[test]
+fn the_delete_key_asks_in_the_trash_and_the_menu_there_restores() {
+    let mut w = Window::today("trash-menu", "top");
+    fs::create_dir_all(w.root.join(".penguin/trash")).unwrap();
+    fs::write(w.root.join(".penguin/trash/Old.md"), "Old").unwrap();
+    w.wait();
+    w.place("trash");
+    w.press("search");
+    w.key(Key::Down, Mods::NONE);
+    w.settle();
+    w.key(Key::Delete, Mods::NONE);
+    w.settle();
+    w.press("cancel");
+    w.settle();
+    assert!(w.root.join(".penguin/trash/Old.md").exists());
+    let [x, y, _, h] = w.rect(&w.row(".penguin/trash/Old.md"));
+    w.right_click(x + 60.0, y + h / 2.0);
+    w.press("item-Restore");
+    w.settle();
+    assert!(w.root.join("Old.md").is_file());
+}
+
+#[test]
+fn choosing_places_in_the_sidebar_moves_nothing_in_it() {
+    let mut w = Window::today("side-still", "Top\n\n#tag");
+    fs::create_dir_all(w.root.join("Work/Trips")).unwrap();
+    fs::write(w.root.join("Work/Trips/A.md"), "a").unwrap();
+    w.wait();
+    w.browse();
+    let at = |w: &Window| {
+        ["home", "workspace", "all", "tasks", "folder:Work", "folder:Work/Trips", "tag:#tag", "trash", "settings", "field", "search"].map(|k| w.rect(k))
+    };
+    let before = at(&w);
+    for place in ["tasks", "folder:Work", "folder:Work/Trips", "tag:#tag", "trash", "all"] {
+        w.press(place);
+        w.settle();
+        assert_eq!(at(&w), before, "{place}");
+    }
+}
+
+#[test]
+fn a_long_workspace_name_stays_in_the_sidebar_with_its_arrow() {
+    let mut w = Window::today(&"a-workspace-with-a-long-name-".repeat(3), "Top");
+    w.browse();
+    let ([x, _, wide, _], side) = (w.rect("workspace"), w.rect("side"));
+    assert!(x + wide <= side[2], "{x} + {wide}");
+    let all = w.rt.elements();
+    let path = all.iter().find(|e| e.key.as_deref() == Some("workspace")).unwrap().path.clone() + "/";
+    for part in all.iter().filter(|e| e.path.starts_with(&path)) {
+        assert!(part.rect[0] + part.rect[2] <= x + wide, "{:?} {:?}", part.text, part.rect);
+    }
+}
+
+#[test]
+fn the_words_of_the_line_are_under_those_of_the_search_box_at_every_width() {
+    for width in [680.0, 760.0, 900.0, 1180.0, 1800.0] {
+        let mut w = Window::sized("line-width", "Top", (width, 700.0));
+        w.rt.state.show_browse(Filter::All);
+        w.settle();
+        let words = w.rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Search notes or"))).unwrap().rect;
+        let search = w.rect("search");
+        assert!((search[0] - words[0]).abs() < 1.0, "at {width}: {search:?} {words:?}");
+    }
+}
+
+#[test]
+fn a_right_click_on_a_folder_of_the_sidebar_opens_its_menu() {
+    let mut w = Window::today("side-menu", "Top");
+    fs::create_dir_all(w.root.join("Work")).unwrap();
+    w.wait();
+    w.browse();
+    let [x, y, wide, high] = w.rect("folder:Work");
+    w.right_click(x + wide / 2.0, y + high / 2.0);
+    w.press("item-Rename…");
+    w.settle();
+    w.kind("Job");
+    w.key(Key::Enter, Mods::NONE);
+    w.settle();
+    assert!(w.root.join("Job").is_dir() && !w.root.join("Work").exists());
+}
+
+#[test]
+fn one_press_goes_to_all_notes_from_today_and_from_a_note() {
+    let mut w = Window::open("one-press", "Top\n\nwords");
+    w.press("all-notes");
+    w.settle();
+    assert_eq!((w.rt.state.screen(), &w.rt.state.filter), (Screen::Browse, &Filter::All));
+    // A note opened there goes back there by its arrow.
+    w.press(&w.row("Note.md"));
+    w.settle();
+    assert!(w.rt.state.screen() == Screen::Page && w.rt.presented("all-notes").is_none());
+    w.press("home");
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Browse);
+}
+
+#[test]
+fn the_buttons_in_the_line_do_what_they_say_and_go_when_there_is_no_room() {
+    let mut w = Window::today("quick", "Top");
+    w.press("all-notes");
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Browse);
+    w.press("quick-day");
+    w.settle();
+    assert!(w.text().starts_with(&today::day()));
+    assert!(w.rt.presented("quick-new").is_none(), "none while writing");
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    w.press("quick-new");
+    w.settle();
+    assert_eq!(w.text(), "");
+    let mut w = Window::sized("quick-small", "Top", (770.0, 600.0));
+    w.browse();
+    assert!(w.rt.presented("quick-new").is_none() && w.rt.presented("line").is_some());
 }
 
 #[test]
@@ -746,6 +905,12 @@ fn typing_on_today_shows_the_end_of_a_long_note() {
     assert!(w.sees(w.text().len()), "scrolled to {}", w.rt.state.scroll);
 }
 
+/// The day so many days from now, as a note has it.
+fn on(days: i32) -> String {
+    let day = ZonedDateTime::now().date().checked_add(jiff::Span::new().days(days)).unwrap();
+    day.strftime("%a, %-d %b %Y").to_string()
+}
+
 /// The words of the tasks under Today, or under Later.
 fn chosen(w: &Window, today: bool) -> Vec<&str> {
     w.rt.state.today.todo.iter().filter(|t| t.today == today).map(|t| t.todo.label.as_str()).collect()
@@ -802,6 +967,425 @@ fn a_task_is_chosen_for_today_and_put_off_without_ticking_it() {
     w.settle();
     assert_eq!(chosen(&w, true), ["same"]);
     assert_eq!((w.file().as_str(), w.rt.state.screen()), (text, Screen::Today), "no note was changed or opened");
+}
+
+/// What the tasks on screen are called, from the top.
+fn said(w: &Window) -> Vec<String> {
+    let rows = w.rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("todo-") && k != "todo-list"));
+    let mut rows: Vec<(f32, String)> = rows.map(|e| (e.rect[1], e.label.unwrap())).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|r| r.1).collect()
+}
+
+#[test]
+fn a_task_is_under_today_from_its_day_on() {
+    let text = format!("Jobs\n\n- [ ] any day\n- [ ] later {}\n- [ ] now {}, 4:30 PM\n- [ ] late {}", on(1), on(0), on(-1));
+    let mut w = Window::today("due", &text);
+    assert_eq!(said(&w), ["now. Due at 4:30 PM", "late. Was due yesterday", "any day", "later. Due tomorrow"]);
+    todo(&mut w, "late. Was due yesterday");
+    assert!(w.file().contains("- [x] late"));
+    // Its day is in the note, so nothing else has to remember it.
+    assert!(w.rt.state.library.plan().is_empty());
+}
+
+#[test]
+fn putting_off_a_due_task_changes_its_day_until_undone() {
+    // The new day can be longer or shorter, and the last task has the words of another.
+    let text = format!("T\n- [ ] same\n- [ ] pay {}, 4:30 PM\n- [ ] same\n- [ ] book 1 May 2020\n- [x] old", on(-1));
+    let mut w = Window::today("due-off", &text);
+    w.press("choose-1");
+    w.settle();
+    let moved = text.replace(&on(-1), &on(1));
+    assert_eq!((w.file(), w.notice().contains("tomorrow")), (moved, true));
+    assert_eq!(chosen(&w, false).len(), 3);
+    w.press("undo");
+    w.settle();
+    assert_eq!((w.file(), chosen(&w, true).len()), (text.clone(), 2));
+    assert!(w.rt.presented("undo").is_none());
+    w.press("choose-3");
+    w.settle();
+    w.press("undo");
+    w.settle();
+    assert_eq!(w.file(), text, "written as the user had it");
+    w.press("choose-1");
+    w.press("todo-2");
+    assert!(w.file().contains("- [ ] same\n- [ ] pay") && w.file().contains("4:30 PM\n- [x] same"), "{}", w.file());
+}
+
+#[test]
+fn putting_off_a_task_about_some_dates_leaves_them_as_they_are() {
+    let text = "T\n- [ ] Review transactions from 2026-11-01 to 2026-11-30";
+    let mut w = Window::today("due-range", text);
+    assert_eq!(said(&w), ["Review transactions from 2026-11-01 to 2026-11-30"]);
+    for _ in 0..2 {
+        w.press("choose-0");
+        w.settle();
+    }
+    assert_eq!(w.file(), text);
+}
+
+#[test]
+fn a_task_is_found_by_what_is_said_of_its_day() {
+    let text = format!("Jobs\n- [ ] call Bo {}\n- [ ] pay {}\n- [ ] any", on(1), on(-1));
+    let mut w = Window::today("due-search", &text);
+    w.place("tasks");
+    w.press(SEARCH);
+    for (looked_for, found) in [("tomorrow", "call Bo. Due tomorrow"), ("late", "pay. Was due yesterday"), ("yesterday pay", "pay. Was due yesterday")] {
+        w.rt.state.query.replace_text("");
+        w.kind(looked_for);
+        w.settle();
+        assert_eq!(said(&w), [found], "{looked_for}");
+    }
+}
+
+#[test]
+fn tasks_of_one_day_are_found_by_where_each_is_listed() {
+    let mut w = Window::today("day-search", &format!("Jobs\n- [ ] Alex call {}\n- [ ] Maya call {}", on(1), on(1)));
+    let found = |w: &mut Window, words: &str| {
+        w.rt.state.query.replace_text("");
+        w.press(SEARCH);
+        w.kind(words);
+        w.settle();
+        said(w).len()
+    };
+    w.press("choose-0");
+    w.settle();
+    w.place("tasks");
+    assert_eq!((found(&mut w, "alex today"), found(&mut w, "maya today"), found(&mut w, "call today")), (1, 0, 1));
+}
+
+#[test]
+fn a_task_added_out_of_sight_is_said_and_shown_on_request() {
+    let mut w = Window::today("add-hidden", "Jobs\n- [ ] buy milk");
+    w.place("tasks");
+    w.press(SEARCH);
+    w.kind("milk");
+    w.settle();
+    w.press("add-task");
+    w.kind("call Bo @tomorrow");
+    w.key(Key::Enter, Mods::NONE);
+    w.settle();
+    assert_eq!((said(&w), w.notice()), (vec!["buy milk".to_owned()], "Task added. Due tomorrow"));
+    w.press("show-added");
+    w.settle();
+    assert_eq!(said(&w), ["call Bo. Due tomorrow", "buy milk"]);
+    assert!(w.rt.elements().iter().any(|e| e.focused && e.label.as_deref() == Some("call Bo. Due tomorrow")));
+    // One that is seen says it by itself.
+    w.press("add-task");
+    w.kind("another");
+    w.key(Key::Enter, Mods::NONE);
+    w.settle();
+    assert_eq!((said(&w).len(), w.notice()), (3, ""));
+}
+
+#[test]
+fn an_added_task_far_down_the_list_is_scrolled_to() {
+    let early: String = (0..400).map(|i| format!("- [ ] job {i} {}\n", on(1))).collect();
+    let mut w = Window::today("add-far", &format!("Jobs\n{early}"));
+    w.place("tasks");
+    w.press(SEARCH);
+    w.kind("nothing like it");
+    w.settle();
+    w.press("add-task");
+    w.kind("last one");
+    w.key(Key::Enter, Mods::NONE);
+    w.settle();
+    assert_eq!(w.notice(), "Task added");
+    w.press("show-added");
+    w.settle();
+    let shown = w.rt.elements().into_iter().find(|e| e.focused && e.label.as_deref() == Some("last one")).expect("it has the keyboard");
+    assert!(shown.rect[1] > w.rect("add-task")[1] && shown.rect[1] + shown.rect[3] <= w.rect("line")[1], "{:?}", shown.rect);
+}
+
+#[test]
+fn a_small_window_has_the_tasks_first() {
+    let text = format!("T\n- [ ] now {}\n- [ ] any", on(0));
+    let w = Window::sized("small", &text, (690.0, 500.0));
+    let bottom = |key: &str| w.rect(key)[1] + w.rect(key)[3];
+    assert!(bottom("todo-0") < 420.0 && bottom("add-task") < 420.0, "{} {}", bottom("todo-0"), bottom("add-task"));
+    assert!(bottom("todo") < w.rect("keep")[1]);
+}
+
+/// A day of the calendar.
+fn cal(days: i64) -> String {
+    calendar::key(ZonedDateTime::now().date().checked_add(jiff::Span::new().days(days)).unwrap())
+}
+
+#[test]
+fn the_calendar_lists_the_tasks_of_the_day_that_is_pressed() {
+    let text = format!("Jobs\n- [ ] late one {}\n- [ ] later {}, 4:30 PM\n- [ ] first {} 9am\n- [ ] any day", on(-1), on(1), on(1));
+    let mut w = Window::today("cal", &text);
+    w.place("calendar");
+    assert!(said(&w).is_empty());
+    // Both are in the six weeks shown, whatever today is, but the day may be of another month.
+    w.press(&cal(1));
+    w.settle();
+    assert_eq!(said(&w), ["first. 9:00 AM", "later. 4:30 PM"]);
+    let label = |w: &Window, days| w.rt.elements().into_iter().find(|e| e.key.as_ref() == Some(&cal(days))).unwrap().label.unwrap();
+    assert!(label(&w, 1).ends_with(", 2 tasks"), "{}", label(&w, 1));
+    todo(&mut w, "first. 9:00 AM");
+    assert!(w.file().contains("- [x] first"));
+    assert!(label(&w, 1).ends_with(", 1 task"));
+    w.press("cal-next");
+    w.press("cal-next");
+    w.settle();
+    w.press("calendar");
+    w.settle();
+    assert_eq!(w.rt.state.calendar.day, w.rt.state.today.on, "the sidebar goes back to today");
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Today);
+}
+
+#[test]
+fn a_task_added_in_the_calendar_is_for_the_day_that_is_chosen() {
+    let mut w = Window::today("cal-add", "T");
+    w.place("calendar");
+    w.press(&cal(2));
+    w.settle();
+    for words in ["call Bo at 3pm", "pay @today"] {
+        w.press("add-task");
+        w.kind(words);
+        w.key(Key::Enter, Mods::NONE);
+        w.settle();
+    }
+    assert_eq!(said(&w), ["call Bo. 3:00 PM"]);
+    let note = fs::read_to_string(w.root.join(format!("{}.md", today::day()))).unwrap();
+    assert!(note.contains(&format!("- [ ] call Bo at 3pm {}\n- [ ] pay {}", on(2), on(0))), "{note}");
+    assert_eq!(w.notice(), "Task added. Due today");
+    w.press("show-added");
+    w.settle();
+    assert_eq!(said(&w), ["pay"]);
+}
+
+/// How the task being typed is read, and whether it will be said when its time comes.
+fn read(w: &mut Window, words: &str) -> (String, bool) {
+    w.press("add-task");
+    w.key(Key::Command('a'), CTRL);
+    w.kind(words);
+    w.settle();
+    let within = |at: [f32; 4], [x, y, wide, high]: [f32; 4]| at[0] >= x - 0.5 && at[1] >= y - 0.5 && at[0] <= x + wide && at[1] <= y + high;
+    let Some(area) = w.rt.presented("add-read").map(|_| w.rect("add-read")) else { return Default::default() };
+    let said = w.rt.elements().into_iter().filter(|e| within(e.rect, area)).filter_map(|e| e.text).collect();
+    (said, w.rt.presented("add-bell").is_some())
+}
+
+#[test]
+fn how_a_task_is_read_is_said_while_it_is_typed() {
+    let mut w = Window::today("add-read", "T");
+    assert_eq!(read(&mut w, "call Bo"), (String::new(), false));
+    assert_eq!(read(&mut w, "call Bo tomorrow at 3pm"), ("Due tomorrow, 3:00 PM".into(), true));
+    assert_eq!(read(&mut w, "call Bo @yesterday 15:30"), ("3:30 PM has passed".into(), false));
+    w.place("calendar");
+    w.press(&cal(2));
+    assert_eq!(read(&mut w, "call Alex"), (String::new(), false), "the day is said over the tasks");
+    assert_eq!(read(&mut w, "call Alex 15:30"), ("3:30 PM".into(), true));
+    w.rt.state.config.set_reminders(false);
+    assert_eq!(read(&mut w, "call Alex 15:30"), ("3:30 PM".into(), false));
+}
+
+#[test]
+fn a_bell_is_shown_only_by_a_task_that_will_be_said() {
+    let text = format!("T\n- [ ] a {}, 3pm\n- [ ] b {}\n- [ ] c {}, 3pm\n- [ ] d {}, 3pm", on(1), on(1), on(-1), on(2));
+    let mut w = Window::today("bell", &text);
+    let bells = |w: &Window| (0..4).filter(|i| w.rt.presented(&format!("bell-{i}")).is_some()).collect::<Vec<_>>();
+    assert_eq!(bells(&w), [0, 3]);
+    w.press("todo-3");
+    w.settle();
+    assert_eq!(bells(&w), [0], "a done task is not said");
+    w.rt.state.config.set_reminders(false);
+    w.press("todo-3");
+    w.settle();
+    assert_eq!(bells(&w), Vec::<i32>::new(), "reminders are off");
+}
+
+#[test]
+fn the_keys_go_through_the_days_and_months_of_the_calendar() {
+    let mut w = Window::today("cal-keys", "T");
+    w.place("calendar");
+    w.press(&cal(0));
+    let today = ZonedDateTime::now().date();
+    let span = jiff::Span::new;
+    let mut day = today;
+    for (key, by) in [
+        (Key::Right, span().days(1)),
+        (Key::Down, span().days(7)),
+        (Key::PageDown, span().months(1)),
+        (Key::Left, span().days(-1)),
+        (Key::Up, span().days(-7)),
+        (Key::PageUp, span().months(-1)),
+    ] {
+        w.key(key, Mods::NONE);
+        w.settle();
+        day = day.checked_add(by).unwrap();
+        assert_eq!(w.rt.state.calendar.day, day);
+        assert!(w.rt.elements().iter().any(|e| e.focused && e.key.as_ref() == Some(&calendar::key(day))), "{day} has the keyboard");
+    }
+    w.key(Key::PageDown, Mods::NONE);
+    w.key(Key::Home, Mods::NONE);
+    assert_eq!(w.rt.state.calendar.day, today);
+}
+
+#[test]
+fn the_note_of_a_day_opened_from_the_calendar_goes_back_to_it() {
+    let mut w = Window::today("cal-note", "T");
+    w.place("calendar");
+    w.press(&cal(1));
+    w.press("cal-note");
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Page);
+    w.kind("Plans");
+    w.settle();
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    assert!(w.rt.presented("month").is_some() || w.rt.presented(&cal(1)).is_some());
+    let label = w.rt.elements().into_iter().find(|e| e.key.as_ref() == Some(&cal(1))).unwrap().label.unwrap();
+    assert!(label.ends_with(", with a note"), "{label}");
+}
+
+/// The words of what `remind::between` found.
+fn due_between(w: &Window, from: jiff::civil::DateTime, now: jiff::civil::DateTime) -> (Vec<String>, Option<jiff::civil::DateTime>) {
+    let (due, next) = remind::between(&w.rt.state.library, from, now);
+    (due.into_iter().map(|r| r.todo.label.split(' ').next().unwrap().to_owned()).collect(), next)
+}
+
+#[test]
+fn a_reminder_is_due_once_when_its_time_comes() {
+    let text = "T\n- [ ] b 2027-01-04 3pm\n- [ ] a 2027-01-04 14:59\n- [ ] day 2027-01-04\n- [x] done 2027-01-04 3pm\n- [ ] far 2027-01-05 at 9am";
+    let w = Window::today("remind", text);
+    let at = |day, hour, minute| jiff::civil::date(2027, 1, day).at(hour, minute, 0, 0);
+    assert_eq!(due_between(&w, at(4, 9, 0), at(4, 14, 58)), (vec![], Some(at(4, 14, 59))));
+    assert_eq!(due_between(&w, at(4, 14, 58), at(4, 15, 0)), (vec!["a".into(), "b".into()], Some(at(5, 9, 0))));
+    assert_eq!(due_between(&w, at(4, 15, 0), at(4, 15, 1)), (vec![], Some(at(5, 9, 0))));
+    assert_eq!(due_between(&w, at(5, 9, 0), at(5, 9, 1)), (vec![], None));
+}
+
+#[test]
+fn a_reminder_that_was_ticked_or_turned_off_is_not_said() {
+    let now = ZonedDateTime::now().datetime();
+    let before = now.checked_sub(jiff::Span::new().minutes(5)).unwrap();
+    let at = now.checked_sub(jiff::Span::new().minutes(2)).unwrap();
+    let mut w = Window::today("remind-off", &format!("T\n- [ ] call Bo {}", at.strftime("%Y-%m-%d %H:%M")));
+    let mut look = |on: bool| {
+        w.rt.state.config.set_reminders(on);
+        (w.rt.state.reminded, w.rt.state.notice) = (Some(before), None);
+        fs::write(w.root.join("Other.md"), if on { "on" } else { "off" }).unwrap();
+        w.wait();
+        w.notice().to_owned()
+    };
+    assert_eq!(look(false), "");
+    assert!(look(true).starts_with("Due now: call Bo"));
+    let path = w.rt.state.library.root.join("Note.md");
+    let label = w.rt.state.library.find(&path).unwrap().todo[0].label.clone();
+    w.rt.state.tick_reminded(&path, &label);
+    assert!(w.file().contains("- [x] call Bo"));
+    w.rt.state.tick_reminded(&path, &label);
+    assert_eq!(w.notice(), "That task was changed in its note");
+}
+
+#[test]
+fn the_copy_kept_beside_a_changed_note_is_marked_in_the_list() {
+    let mut w = Window::today("copy", "# Same");
+    fs::write(w.root.join("Note (local copy).md"), "# Same").unwrap();
+    w.wait();
+    w.browse();
+    assert_eq!(w.rt.elements().iter().filter(|e| e.key.as_deref() == Some("copy")).count(), 1);
+}
+
+#[test]
+fn a_task_moved_to_another_day_twice_is_still_the_same_task() {
+    let mut w = Window::today("due-twice", &format!("T\n- [ ] pay {}", on(-9)));
+    w.press("choose-0");
+    w.settle();
+    // By its star, today without another change to the note.
+    w.press("choose-0");
+    w.settle();
+    assert_eq!((chosen(&w, true).len(), w.file()), (1, format!("T\n- [ ] pay {}", on(1))));
+    w.restart();
+    assert_eq!(chosen(&w, true).len(), 1);
+    w.press("choose-0");
+    w.settle();
+    assert_eq!((chosen(&w, false).len(), w.file()), (1, format!("T\n- [ ] pay {}", on(1))));
+}
+
+#[test]
+fn all_tasks_are_in_one_list_by_their_day_and_are_ticked_there() {
+    let mut w = Window::today("tasks", &format!("Jobs\n\n- [ ] c {}\n- [ ] b {}\n- [ ] free", on(3), on(0)));
+    fs::write(w.root.join("Home.md"), format!("Home\n\n- [ ] a {}\n- [ ] d {}\n- [ ] e {}", on(-3), on(2), on(-1))).unwrap();
+    w.wait();
+    w.place("tasks");
+    let words = |w: &Window| said(w).iter().map(|s| s.split('.').next().unwrap().to_owned()).collect::<Vec<_>>().join(" ");
+    assert_eq!(words(&w), "a e b d c free");
+    let before = said(&w);
+    let c = before[4].clone();
+    todo(&mut w, &c);
+    assert!(w.file().contains("- [x] c"));
+    w.wait();
+    assert_eq!(said(&w), before, "a ticked one keeps its place");
+    todo(&mut w, &c);
+    assert!(w.file().contains("- [ ] c"), "and can be unticked");
+    // The words of a task, and the name of its note.
+    w.press("search");
+    w.kind("home");
+    w.settle();
+    assert_eq!(words(&w), "a e d");
+    w.kind(" e");
+    w.settle();
+    assert_eq!(words(&w), "a e d", "the name has the letter too");
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    // With the keyboard alone.
+    w.key(Key::Down, Mods::NONE);
+    w.settle();
+    w.key(Key::Down, Mods::NONE);
+    w.settle();
+    let at = w.focused().unwrap();
+    assert!(at.label.unwrap().starts_with("e."), "one row for each arrow");
+    w.key(Key::Text(" ".into()), Mods::NONE);
+    w.settle();
+    assert!(fs::read_to_string(w.root.join("Home.md")).unwrap().contains("- [x] e"));
+    w.key(Key::Down, Mods::NONE);
+    w.settle();
+    w.key(Key::Text("o".into()), Mods::NONE);
+    w.settle();
+    assert!(w.text().starts_with("Jobs"));
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    assert_eq!(words(&w), "a b d c free", "what was done is gone when the list opens again");
+}
+
+#[test]
+fn the_task_the_arrows_reach_is_never_behind_the_heading() {
+    let mut w = Window::today("tasks-arrows", &format!("Jobs\n\n{}", "- [ ] a task\n".repeat(60)));
+    w.place("tasks");
+    w.press("search");
+    for (steps, arrow) in [(40, Key::Down), (30, Key::Up)] {
+        for _ in 0..steps {
+            w.key(arrow.clone(), Mods::NONE);
+            w.settle();
+            let at = w.focused().unwrap().key.unwrap();
+            let ([_, top, _, high], [_, y, _, h]) = (w.rect("group-No date"), w.rect(&at));
+            assert!(y >= top + high - 1.0, "{at} at {y}, the heading ends at {}", top + high);
+            assert!(y + h <= w.rect("line")[1] + 1.0, "{at} is behind the bar");
+        }
+    }
+    assert_eq!(w.focused().unwrap().key.as_deref(), Some("todo-9"));
+}
+
+#[test]
+fn a_task_added_to_the_list_of_all_goes_where_its_day_puts_it() {
+    let mut w = Window::today("tasks-add", "- [ ] old");
+    w.place("tasks");
+    w.press(today::ADD);
+    for words in ["call Bo @today", "pay @tomorrow", "free"] {
+        w.kind(words);
+        w.key(Key::Enter, Mods::NONE);
+        w.settle();
+    }
+    assert_eq!(said(&w), ["call Bo", "pay. Due tomorrow", "old", "free"]);
+    let written = fs::read_to_string(w.root.join(format!("{}.md", today::day()))).unwrap();
+    assert!(written.ends_with(&format!("- [ ] call Bo {}\n- [ ] pay {}\n- [ ] free\n", on(0), on(1))), "{written}");
+    assert!(w.rt.state.library.plan().is_empty(), "nothing was chosen for today");
 }
 
 #[test]
@@ -1324,6 +1908,69 @@ fn large_library_timing() {
         letters.push(ms(t));
     }
     timed("a letter in the Ctrl+K line", &mut letters);
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    let t = Instant::now();
+    w.rt.state.show_browse(Filter::Tasks);
+    w.rt.frame(1.0 / 60.0);
+    println!("open the list of {} tasks: {:.1} ms", w.rt.state.today.todo.len(), ms(t));
+    w.settle();
+    let (mut scrolls, mut ticks, mut letters) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..10 {
+        w.rt.wheel(500.0, 500.0, -300.0);
+        let t = Instant::now();
+        w.rt.frame(1.0 / 60.0);
+        scrolls.push(ms(t));
+        let t = Instant::now();
+        w.rt.state.tick(i);
+        w.rt.frame(1.0 / 60.0);
+        ticks.push(ms(t));
+    }
+    for c in "a task".chars() {
+        let t = Instant::now();
+        w.kind(&c.to_string());
+        letters.push(ms(t));
+    }
+    timed("scroll the tasks", &mut scrolls);
+    timed("tick a task", &mut ticks);
+    timed("a letter in the search of tasks", &mut letters);
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    let t = Instant::now();
+    w.rt.state.show_browse(Filter::Calendar);
+    w.rt.frame(1.0 / 60.0);
+    println!("open the calendar: {:.1} ms", ms(t));
+    w.settle();
+    let mut months = Vec::new();
+    for _ in 0..10 {
+        let t = Instant::now();
+        w.press("cal-next");
+        months.push(ms(t));
+    }
+    timed("another month", &mut months);
+    // What one press does, to the first frame that shows it.
+    let mut steps: Vec<(&str, Vec<f64>)> =
+        ["open the list", "a folder", "open a note", "back to the list", "back to Today", "open the line"].map(|n| (n, Vec::new())).into();
+    for i in 0..10 {
+        w.rt.state.show_browse(Filter::All);
+        w.settle();
+        w.key(Key::Escape, Mods::NONE);
+        w.settle();
+        assert_eq!(w.rt.state.screen(), Screen::Today);
+        let folder = format!("folder:Folder {}", i % 5);
+        for (at, press) in ["all-notes", &folder, "", "back", "home", "line"].iter().enumerate() {
+            let row = if press.is_empty() { format!("note:{}", w.rt.state.shown().next().unwrap().1.path.display()) } else { (*press).to_owned() };
+            let t = Instant::now();
+            w.press(&row);
+            steps[at].1.push(ms(t));
+            w.settle();
+        }
+        w.key(Key::Escape, Mods::NONE);
+        w.settle();
+    }
+    for (name, times) in &mut steps {
+        timed(name, times);
+    }
 }
 
 /// Where every text on screen is, by its words. Texts that are there twice are left out.
@@ -1377,7 +2024,7 @@ fn ticking_hovering_and_choosing_with_keys_move_nothing_on_today() {
 
 #[test]
 fn the_line_opens_in_its_place_and_choosing_in_it_moves_no_words() {
-    for screen in ["today", "page"] {
+    for screen in ["today", "page", "browse"] {
         let mut w = Window::today("line-still", "Trip\n\nboots and a coat");
         fs::write(
             w.root.join("Other.md"),
@@ -1388,9 +2035,11 @@ fn the_line_opens_in_its_place_and_choosing_in_it_moves_no_words() {
         if screen == "page" {
             w.press("keep");
             w.settle();
+        } else if screen == "browse" {
+            w.browse();
         }
         let hint =
-            |w: &Window| w.rt.elements().into_iter().rfind(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Find a note"))).unwrap().rect;
+            |w: &Window| w.rt.elements().into_iter().rfind(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Search notes or"))).unwrap().rect;
         let closed = hint(&w);
         w.press("line");
         w.settle();
@@ -1541,8 +2190,6 @@ fn keys_give_words_a_look_and_typing_goes_on_after_it() {
 
 #[test]
 fn a_date_is_written_by_its_name() {
-    let now = ZonedDateTime::now().date();
-    let on = |days: i32| now.checked_add(jiff::Span::new().days(days)).unwrap().strftime("%a, %-d %b %Y").to_string();
     let mut w = Window::open("dates", "T\n\n");
     w.caret(3);
     let keys = |w: &mut Window, words: &str| words.chars().for_each(|c| w.kind(&c.to_string()));
@@ -1567,7 +2214,7 @@ fn a_date_is_written_by_its_name() {
     keys(&mut w, "pay @tomorrow");
     w.key(Key::Enter, Mods::NONE);
     w.settle();
-    assert_eq!(chosen(&w, true), [format!("pay {}", on(1))]);
+    assert_eq!((chosen(&w, true).len(), chosen(&w, false)), (0, vec![format!("pay {}", on(1)).as_str()]), "it waits for its day");
     w.press("write-tile");
     keys(&mut w, "@");
     w.settle();
@@ -1636,16 +2283,25 @@ fn tab_reaches_every_control_and_shows_it_whole() {
     let has = |stops: &[String], keys: &[&str]| keys.iter().for_each(|k| assert!(stops.iter().any(|s| s == k), "no {k} in {stops:?}"));
     for back in [false, true] {
         let stops = w.walk(back);
-        has(&stops, &["from-0", "todo-0", "todo-13", "add-task", "keep", "write", "lately-0", "all-notes", "line"]);
+        has(&stops, &["from-0", "todo-0", "todo-13", "add-task", "keep", "write", "lately-0", "line", "quick-new", "all-notes", "dark", "settings"]);
         assert!(!stops.iter().any(|s| s.starts_with("choose") || s == "close"), "{stops:?}");
     }
     w.browse();
     let stops = w.walk(false);
-    has(&stops, &["home", "places", "new", "search", "line"]);
+    has(&stops, &["home", "workspace", "all", "new", "search", "line", "quick-day"]);
     assert_eq!(stops.iter().filter(|s| s.starts_with("note:")).count(), 1, "the notes are one stop: {stops:?}");
-    w.press("places");
-    w.settle();
-    has(&w.walk(false), &["all", "tasks", "tag:#tag", "settings"]);
+    assert!(!stops.iter().any(|s| s == "tasks" || s == "trash"), "the places are one stop: {stops:?}");
+    while w.focused().unwrap().key.as_deref() != Some("all") {
+        w.key(Key::Tab, Mods::NONE);
+        w.settle();
+    }
+    let mut places = Vec::new();
+    for _ in 0..8 {
+        w.key(Key::Down, Mods::NONE);
+        w.settle();
+        places.extend(w.focused().unwrap().key);
+    }
+    has(&places, &["tasks", "new-folder", "tag:#tag", "trash", "settings"]);
     w.press("settings");
     w.settle();
     has(&w.walk(false), &["theme-auto", "accent-Apricot", "smaller", "larger", "choose", "close-settings"]);
@@ -1986,7 +2642,7 @@ fn a_deleted_note_can_be_put_back_at_once() {
 fn folders_are_made_named_and_deleted_in_the_app() {
     let mut w = Window::today("folders", "Top\n\nwords");
     w.browse();
-    w.press("chip-new");
+    w.press("new-folder");
     w.settle();
     w.kind("Work");
     w.key(Key::Enter, Mods::NONE);
@@ -2061,12 +2717,13 @@ fn workspaces_are_switched_in_the_menu() {
     w.rt.state.open_library(&other);
     w.settle();
     w.browse();
-    w.press("places");
+    w.press("workspace");
     w.settle();
     w.press("workspace-1");
     w.settle();
     assert_eq!(w.rt.state.library.root, home);
-    assert!(w.rt.state.menu.is_none() && w.rt.state.screen() == Screen::Today);
+    assert!(w.rt.state.menu.is_none() && w.rt.state.screen() == Screen::Browse, "the list stays, with the other notes");
+    assert!(w.rt.presented(&w.row("Note.md")).is_some());
     let _ = fs::remove_dir_all(&other);
 }
 
@@ -2097,9 +2754,15 @@ fn menus_show_whole_in_the_smallest_window() {
         w.say("all notes");
         w.settle();
         assert_eq!(w.rt.state.screen(), Screen::Browse);
-        w.press("places");
-        w.settle();
-        whole(&w, "menu-places", "settings");
+        if size.0 < NARROW {
+            w.press("places");
+            w.settle();
+            whole(&w, "menu-places", "settings");
+        } else {
+            w.press("workspace");
+            w.settle();
+            whole(&w, "menu-workspace", "add-workspace");
+        }
     }
 }
 
@@ -2134,6 +2797,8 @@ fn the_line_lists_notes_folders_and_actions_apart_with_the_best_first() {
 #[test]
 fn the_pointer_and_the_keys_mark_one_row_of_the_line() {
     let mut w = Window::today("one-mark", "Note");
+    (0..5).for_each(|i| fs::write(w.root.join(format!("{i}.md")), format!("{i}")).unwrap());
+    w.wait();
     w.key(Key::Command('k'), CTRL);
     w.settle();
     let [x, y, _, h] = w.rect("go-2");
@@ -2144,6 +2809,239 @@ fn the_pointer_and_the_keys_mark_one_row_of_the_line() {
     w.key(Key::Down, Mods::NONE);
     w.settle();
     assert_eq!(marked(&w), 3, "a pointer that rests takes nothing back");
+}
+
+#[test]
+fn before_anything_is_typed_the_arrows_go_between_notes_and_the_row_of_buttons() {
+    let mut w = Window::today("line-buttons", "Note");
+    (0..5).for_each(|i| fs::write(w.root.join(format!("{i}.md")), format!("{i}")).unwrap());
+    w.wait();
+    w.key(Key::Command('k'), CTRL);
+    w.settle();
+    let tops: Vec<f32> = (0..8).map(|i| w.rect(&format!("go-{i}"))[1]).collect();
+    assert!(tops[..5].windows(2).all(|t| t[0] < t[1]) && tops[4..].windows(2).all(|t| t[0] == t[1]), "{tops:?}");
+    for (key, at) in [(Key::Up, 4), (Key::Right, 5), (Key::Left, 4), (Key::Left, 4), (Key::Up, 3), (Key::Down, 4), (Key::Down, 0)] {
+        w.key(key.clone(), Mods::NONE);
+        w.settle();
+        assert_eq!(w.rt.state.palette.as_ref().unwrap().at(), at, "{key:?}");
+    }
+    // Typed words are a list again, where the arrows move the caret.
+    w.kind("new");
+    w.settle();
+    assert!(w.rt.presented("go-buttons").is_none());
+}
+
+/// Presses the link called `id`, which is a part of a text.
+fn press_link(w: &mut Window, id: &str) {
+    let named = w.rt.elements().into_iter().find(|e| e.path.contains("#link-") && e.key.as_deref() == Some(id));
+    let [x, y, wide, high] = named.unwrap_or_else(|| panic!("no link {id}")).rect;
+    w.press_at(x + wide / 2.0, y + high / 2.0);
+}
+
+#[test]
+fn a_click_on_an_address_opens_it_and_changes_nothing() {
+    let text = "Links\n\n- Site: https://x.y/a\n- [ ] ask [Bo](mailto:bo@x.y)\n\n| Name | Where |\n| --- | --- |\n| Site | https://c.d |\n\nend";
+    let mut w = Window::open("links", text);
+    let at = |words: &str| format!("link-{}", text.find(words).unwrap());
+    press_link(&mut w, &at("https://x"));
+    press_link(&mut w, &at("Bo"));
+    w.settle();
+    press_link(&mut w, "https://c.d");
+    w.settle();
+    assert_eq!(w.rt.take_url_requests(), ["https://x.y/a", "mailto:bo@x.y", "https://c.d"]);
+    assert_eq!((w.text(), w.rt.state.cell.is_none()), (text, true));
+    // The page keeps the keyboard, and a pull over one selects it and opens nothing.
+    assert!(w.rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some(editor::FIELD)));
+    let link = w.rt.elements().into_iter().find(|e| e.path.contains("#link-") && e.key == Some(at("https://x"))).unwrap().rect;
+    w.rt.pointer_down(link[0] + 3.0, link[1] + 10.0);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_move(link[0] + link[2] - 3.0, link[1] + 10.0);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_up(link[0] + link[2] - 3.0, link[1] + 10.0);
+    w.settle();
+    let edit = &w.rt.state.doc.as_ref().unwrap().edit;
+    assert!(edit.anchor.abs_diff(edit.focus) > 8);
+    assert!(w.rt.take_url_requests().is_empty());
+    // Beside one, the caret is placed as ever.
+    w.caret(text.len());
+    w.kind("!");
+    assert!(w.text().ends_with("end!"));
+}
+
+#[test]
+fn a_word_longer_than_a_line_stays_on_the_page() {
+    let long = format!("https://example.com/{}", "word/".repeat(60));
+    let w = Window::open("long-word", &format!("Long\n\n{long}\n\n| A | B |\n| --- | --- |\n| x | {long} |\n\nend"));
+    let [x, _, wide, _] = w.rect(editor::FIELD);
+    let links: Vec<[f32; 4]> = w.rt.elements().into_iter().filter(|e| e.path.contains("#link-")).map(|e| e.rect).collect();
+    assert_eq!(links.len(), 2);
+    assert!(links.iter().all(|r| r[0] >= x && r[0] + r[2] <= x + wide + 1.0), "{links:?} within {x} and {wide}");
+}
+
+#[test]
+fn a_tag_in_a_note_lists_its_notes_and_back_returns_to_the_note() {
+    let mut w = Window::open("tag-press", "Trip\n\nsoon #Travel and #other");
+    fs::write(w.root.join("Two.md"), "Two\n\n#travel").unwrap();
+    w.wait();
+    let title = |w: &Window| w.rt.state.doc.as_ref().map(|d| d.edit.text.lines().next().unwrap().to_owned());
+    for way in ["escape", "button"] {
+        press_link(&mut w, "link-11");
+        w.settle();
+        assert_eq!((w.rt.state.filter.clone(), w.rt.state.shown().count()), (Filter::Tag("travel".into()), 2));
+        // A look into another note on the way.
+        let two = w.row("Two.md");
+        w.press(&two);
+        w.settle();
+        assert_eq!(title(&w).as_deref(), Some("Two"));
+        w.key(Key::Escape, Mods::NONE);
+        w.settle();
+        if way == "escape" {
+            w.key(Key::Escape, Mods::NONE)
+        } else {
+            w.press("home")
+        }
+        w.settle();
+        assert_eq!(title(&w).as_deref(), Some("Trip"), "{way}");
+    }
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Today, "where the note was opened");
+    // From any other place the way back is as ever.
+    w.press("keep");
+    w.settle();
+    press_link(&mut w, "link-11");
+    w.settle();
+    w.press("all");
+    w.settle();
+    w.key(Key::Escape, Mods::NONE);
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Today);
+}
+
+#[test]
+fn a_note_goes_back_to_where_it_was_opened_by_button_key_and_mouse() {
+    let mut w = Window::today("ways-back", "Note");
+    let named = |w: &Window, to: &str| w.rt.elements().iter().any(|e| e.key.as_deref() == Some("back") && e.label == Some(format!("Back to {to}")));
+    for way in ["button", "key", "mouse"] {
+        for (from, screen) in [("Today", Screen::Today), ("Tasks", Screen::Browse)] {
+            if from == "Tasks" {
+                fs::write(w.root.join("Note.md"), "Note\n\n- [ ] one").unwrap();
+                w.wait();
+                w.place("tasks");
+                w.press("of-0");
+            } else {
+                w.press("keep");
+            }
+            w.settle();
+            assert_eq!(w.rt.state.screen(), Screen::Page);
+            assert!(named(&w, from), "the button names {from}");
+            match way {
+                "button" => w.press("back"),
+                "key" => w.key(BACK.0, BACK.1),
+                _ => {
+                    w.rt.button_down(400.0, 300.0, rune::PointerButton::Back);
+                    w.rt.button_up(400.0, 300.0, rune::PointerButton::Back);
+                }
+            }
+            w.settle();
+            assert_eq!(w.rt.state.screen(), screen, "{way} to {from}");
+        }
+        w.key(Key::Escape, Mods::NONE);
+        w.settle();
+    }
+}
+
+#[test]
+fn the_mouse_goes_back_no_further_than_what_is_open_over_the_screen() {
+    let mut w = Window::open("back-menu", "Note");
+    w.press("more");
+    w.settle();
+    w.key(BACK.0, BACK.1);
+    w.settle();
+    assert!(w.rt.state.menu.is_none() && w.rt.state.screen() == Screen::Page);
+}
+
+#[test]
+fn the_open_line_covers_the_closed_one_in_the_smallest_window() {
+    for scale in [100, 150] {
+        let mut w = Window::sized("line-small", "Note", (680.0, 480.0));
+        for _ in 0..(scale - 100) / 10 {
+            w.key(Key::Command('='), CTRL);
+        }
+        w.settle();
+        assert_eq!(w.rt.state.config.text_size(), scale);
+        let closed = w.rect("field");
+        w.press("line");
+        w.settle();
+        let open = w.rect("palette");
+        assert!((open[0] - closed[0]).abs() < 0.6 && (open[2] - closed[2]).abs() < 0.6, "at {scale}: {closed:?} {open:?}");
+        assert!((open[1] + open[3] - closed[1] - closed[3]).abs() < 0.6 && open[1] >= 0.0, "at {scale}: {closed:?} {open:?}");
+    }
+}
+
+#[test]
+fn an_open_task_is_not_said_again_in_the_tile_of_its_note() {
+    for (note, said, not) in [
+        ("Plan\n\nsome words\n- [ ] call **Bo**\n- [x] pay\n- [ ] rest", vec!["some words", "pay"], "2 open tasks"),
+        ("Plan\n\n- [ ] call **Bo**\n- [ ] rest", vec!["2 open tasks"], ""),
+        ("Plan\n\n- [ ] call **Bo**", vec!["1 open task"], "rest"),
+    ] {
+        let w = Window::today("said-once", note);
+        let all = w.rt.elements();
+        let tile = all.iter().find(|e| e.key.as_deref() == Some("keep")).unwrap().path.clone() + "/";
+        let words: Vec<&str> = all.iter().filter(|e| e.path.starts_with(&tile)).filter_map(|e| e.text.as_deref()).collect();
+        assert!(said.iter().all(|s| words.contains(s)), "{words:?}");
+        assert!(!words.contains(&"call Bo") && !words.contains(&not), "{words:?}");
+    }
+}
+
+#[test]
+fn the_theme_changes_at_a_press_on_today_and_back_again() {
+    let mut w = Window::today("look", "Plan");
+    w.rt.state.config.set_dark(Some(false));
+    w.key(Key::Command('='), CTRL);
+    w.settle();
+    for dark in [true, false] {
+        w.press("dark");
+        w.settle();
+        assert_eq!(w.rt.state.config.dark(), Some(dark));
+    }
+    w.press("settings");
+    w.settle();
+    assert!(w.rt.state.dialog.is_some());
+}
+
+#[test]
+fn a_week_starts_on_monday() {
+    for (now, first) in [("2026-12-24", "2026-12-21"), ("2026-12-21", "2026-12-21"), ("2027-01-03", "2026-12-28")] {
+        let days: Vec<String> = today::week(now.parse().unwrap()).map(|d| d.to_string()).collect();
+        assert_eq!((days.len(), days[0].as_str()), (7, first));
+        assert!(days.contains(&now.to_owned()));
+    }
+}
+
+#[test]
+fn a_day_only_looked_at_makes_no_note_and_one_written_in_does() {
+    let mut w = Window::today("week-day", "Note");
+    let now = ZonedDateTime::now().date();
+    let day = today::week(now).find(|d| *d != now).unwrap();
+    let file = w.root.join(format!("{day}.md"));
+    for written in [false, true] {
+        w.press(&format!("day-{day}"));
+        w.settle();
+        assert_eq!(w.text(), format!("{day}\n\n"));
+        if written {
+            w.kind("plans");
+        }
+        w.wait();
+        w.press("back");
+        w.settle();
+        assert_eq!(file.is_file(), written);
+        assert_eq!(fs::read_dir(&w.root).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some()).count(), 1 + usize::from(written));
+    }
+    w.press(&format!("day-{day}"));
+    w.settle();
+    assert_eq!(w.text(), format!("{day}\n\nplans"));
 }
 
 #[test]
@@ -2358,7 +3256,7 @@ fn an_arabic_task_has_its_box_at_the_right_on_today() {
 
 #[test]
 fn folders_have_the_accent_colour_in_the_menu_too() {
-    let mut w = Window::today("folder-colour", "Plan");
+    let mut w = Window::sized("folder-colour", "Plan", (700.0, 1000.0));
     fs::create_dir_all(w.root.join("Work")).unwrap();
     fs::write(w.root.join("Work/A.md"), "a").unwrap();
     w.wait();
@@ -2537,12 +3435,14 @@ fn offered(w: &Window) -> Option<String> {
 fn a_newer_version_is_offered_but_not_while_writing() {
     let mut w = Window::today("update-offer", "Note\n\nwords");
     release(&mut w, "99.1.0", update::Copy::Package, b"new", &MAKER);
-    let before = w.rect("minimize");
+    // It comes on its own, and moves nothing that may be about to be pressed.
+    let beside = |w: &Window| ["dark", "settings", "minimize"].map(|k| w.rect(k));
+    let before = beside(&w);
     assert_eq!(offered(&w), None);
     w.rt.state.start(std::sync::Arc::new(|| ()));
     done(&mut w);
     assert_eq!(offered(&w).as_deref(), Some("Update to version 99.1.0"));
-    assert_eq!(w.rect("minimize"), before);
+    assert_eq!(beside(&w), before);
     let at = w.rect("update");
     for stage in [update::Stage::Loading(40), update::Stage::Installing, update::Stage::Failed("no".into())] {
         w.rt.state.updates.stage = stage;
@@ -2550,7 +3450,8 @@ fn a_newer_version_is_offered_but_not_while_writing() {
         assert_eq!(w.rect("update"), at);
     }
     w.browse();
-    assert_eq!(w.rect("update"), [at[0], w.rect("minimize")[1], at[2], at[3]]);
+    let next = w.rect("minimize");
+    assert_eq!(w.rect("update"), [next[0] - 36.0, next[1], at[2], at[3]]);
     w.go("Note.md");
     w.settle();
     assert_eq!((w.rt.state.screen(), offered(&w)), (Screen::Page, None));
@@ -2711,4 +3612,295 @@ fn the_app_on_a_disk_image_takes_the_place_of_the_old_one() {
     assert_eq!(fs::read_to_string(bundle.join("Contents/version")).unwrap(), "new");
     assert_eq!(fs::read_dir(root.join("Applications")).unwrap().count(), 1);
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_keyboard_stays_on_its_task_when_other_tasks_come() {
+    let mut w = Window::today("keep-task", "Jobs\n\n- [ ] one\n- [ ] two\n- [ ] three");
+    fs::write(w.root.join("Phone.md"), "Phone\n\n- [ ] bread").unwrap();
+    w.wait();
+    let focused = |w: &Window| w.focused().and_then(|f| f.label).unwrap_or_default();
+    for place in ["today", "tasks"] {
+        if place == "tasks" {
+            w.place("tasks");
+        }
+        for _ in 0..60 {
+            let label = focused(&w);
+            if label == "two" {
+                break;
+            }
+            w.key(if ["bread", "new in today", "one"].contains(&label.as_str()) { Key::Down } else { Key::Tab }, Mods::NONE);
+            w.settle();
+        }
+        assert_eq!(focused(&w), "two", "in {place}");
+        let old = fs::read_to_string(w.root.join("Phone.md")).unwrap();
+        fs::write(w.root.join("Phone.md"), old.replacen("- [ ]", &format!("- [ ] new in {place}\n- [ ]"), 1)).unwrap();
+        w.wait();
+        assert_eq!(focused(&w), "two", "in {place}");
+    }
+    w.key(Key::Text(" ".into()), Mods::NONE);
+    w.settle();
+    assert_eq!(w.file(), "Jobs\n\n- [ ] one\n- [x] two\n- [ ] three");
+}
+
+#[test]
+fn an_address_under_a_list_can_be_pressed_over_all_of_it() {
+    let text = "T\n\n- a\n- b\n- c\n- d\n- e\n- f\n\nhttps://x.y/abcdefgh end";
+    let mut w = Window::open("under-list", text);
+    let key = format!("link-{}", text.find("https").unwrap());
+    let link = w.rt.elements().into_iter().find(|e| e.path.contains("#link-") && e.key.as_ref() == Some(&key)).unwrap().rect;
+    let [x, y, wide, high] = link;
+    for at in [x + 3.0, x + wide - 3.0] {
+        w.press_at(at, y + high / 2.0);
+        w.settle();
+    }
+    assert_eq!(w.rt.take_url_requests().len(), 2);
+}
+
+#[test]
+fn todays_note_can_be_deleted_before_anything_is_written_in_it() {
+    let mut w = Window::today("drop-day", "Note");
+    w.key(Key::Command('d'), CTRL);
+    w.settle();
+    assert_eq!(w.rt.state.screen(), Screen::Page);
+    w.rt.state.trash();
+    w.settle();
+    assert_eq!((w.rt.state.screen(), w.files()), (Screen::Today, vec!["Note.md".into()]));
+}
+
+#[test]
+fn undo_is_not_offered_in_another_workspace() {
+    let mut w = Window::today("undo-other", &format!("T\n\n- [ ] pay {}", on(0)));
+    let other = w.root.with_extension("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("There.md"), "There").unwrap();
+    w.press("choose-0");
+    assert!(w.rt.state.can_undo());
+    w.rt.state.open_library(&other);
+    w.settle();
+    assert!(!w.rt.state.can_undo() && w.rt.state.notice.is_none());
+    let _ = fs::remove_dir_all(&other);
+}
+
+#[test]
+fn a_new_note_that_cannot_be_made_leaves_the_open_one_as_it_is() {
+    let mut w = Window::open("no-folder", "Note\n\nwords");
+    fs::rename(&w.root, w.root.with_extension("away")).unwrap();
+    w.key(Key::Command('n'), CTRL);
+    w.key(Key::Command('d'), CTRL);
+    assert_eq!(w.text(), "Note\n\nwords");
+    fs::rename(w.root.with_extension("away"), &w.root).unwrap();
+}
+
+#[test]
+fn a_time_that_is_not_read_is_said_to_have_no_reminder() {
+    let mut w = Window::today("no-reminder", "T");
+    assert_eq!(read(&mut w, "Dentist 9:30"), ("No reminder".into(), false));
+    assert_eq!(read(&mut w, "call Bo 9:30 @tomorrow"), ("Due tomorrow, no reminder".into(), false));
+    w.rt.state.config.set_reminders(false);
+    assert_eq!(read(&mut w, "Dentist 9:30"), (String::new(), false));
+}
+
+#[test]
+fn a_pinned_note_is_pinned_again_when_it_is_put_back() {
+    let mut w = Window::open("undo-pin", "Note");
+    let path = w.rt.state.library.notes[0].path.clone();
+    w.rt.state.toggle_pin();
+    w.rt.state.trash();
+    w.rt.state.undo();
+    assert!(w.rt.state.library.is_pinned(&path));
+}
+
+#[test]
+fn todays_task_list_goes_on_with_the_day() {
+    let mut w = Window::today("next-day", "T");
+    w.place("calendar");
+    let today = w.rt.state.today.on;
+    (w.rt.state.today.on, w.rt.state.calendar.day) = (today.yesterday().unwrap(), today.yesterday().unwrap());
+    w.settle();
+    assert_eq!((w.rt.state.today.on, w.rt.state.calendar.day), (today, today));
+}
+
+/// A picture `w` by `h` as an app puts it on the clipboard.
+fn picture(w: u32, h: u32) -> rune::ClipboardImage {
+    let dots: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / w % 255) as u8, 120, 255]).collect();
+    rune::ClipboardImage::from_rgba(w, h, &dots).unwrap()
+}
+
+fn copied(text: &str, w: u32, h: u32) -> rune::ClipboardContent {
+    rune::ClipboardContent::new(text).with_image(picture(w, h))
+}
+
+impl Window {
+    fn paste(&mut self, held: rune::ClipboardContent) {
+        self.rt.paste_content(held);
+        self.settle();
+    }
+
+    fn undo(&mut self) {
+        self.key(Key::Command('z'), CTRL);
+        self.settle();
+    }
+
+    fn at(&self) -> usize {
+        self.rt.state.doc.as_ref().unwrap().edit.focus
+    }
+}
+
+/// The Markdown of the picture that `picture(w, h)` gives.
+fn written(w: u32, h: u32) -> String {
+    format!("![Image](.penguin/images/{})", penguin_core::images::name_of(picture(w, h).png(), "png"))
+}
+
+#[test]
+fn a_pasted_screenshot_is_kept_and_shown_on_a_line_of_its_own() {
+    let mut w = Window::open("paste-shot", "T\none\nend");
+    w.caret(5);
+    w.paste(copied("", 1600, 800));
+    let link = written(1600, 800);
+    assert_eq!(w.text(), format!("T\none\n{link}\n\nend"));
+    let [x, y, wide, high] = w.rect("picture-6");
+    let field = w.rect(editor::FIELD);
+    assert!((wide - field[2]).abs() < 1.0 && (high - wide / 2.0).abs() < 1.0 && x == field[0], "{wide} by {high} in {field:?}");
+    // The lines around it are clear of it, and close.
+    let line = |w: &Window, at: usize| w.rt.text_line(editor::FIELD, at).unwrap().rect;
+    let (above, below) = (line(&w, 3), line(&w, w.at()));
+    assert!((0.0..14.0).contains(&(y - above[1] - above[3])) && (0.0..14.0).contains(&(below[1] - y - high)), "{above:?} {y} {high} {below:?}");
+    w.kind("on");
+    assert!(w.text().contains(&format!("{link}\non\n")));
+    w.rt.state.save();
+    assert_eq!(w.file(), w.text());
+    let kept = fs::read(w.root.join(link.split(['(', ')']).nth(1).unwrap())).unwrap();
+    assert_eq!(kept, picture(1600, 800).png());
+}
+
+#[test]
+fn words_copied_with_a_picture_of_them_are_pasted_as_words() {
+    let mut w = Window::open("paste-words", "T\n");
+    w.caret(2);
+    w.paste(copied("a cell", 40, 40));
+    assert_eq!(w.text(), "T\na cell");
+}
+
+#[test]
+fn a_picture_goes_as_a_whole_and_comes_back() {
+    let link = written(300, 200);
+    let mut w = Window::open("picture-keys", "T\none\nend");
+    w.caret(5);
+    w.paste(copied("", 300, 200));
+    let whole = w.text().to_owned();
+    // At its end, at its start and on the line under it.
+    for (pressed, at) in [(Key::Backspace, 6 + link.len()), (Key::Delete, 6), (Key::Backspace, 6)] {
+        w.caret(at);
+        w.key(pressed, Mods::NONE);
+        w.settle();
+        assert_eq!(w.text(), "T\none\n\nend");
+        w.undo();
+        assert_eq!(w.text(), whole);
+    }
+    w.press("picture-6");
+    w.settle();
+    w.press("picture-drop");
+    w.settle();
+    assert_eq!(w.text(), "T\none\n\nend");
+}
+
+#[test]
+fn words_under_a_picture_do_not_join_its_line() {
+    let link = written(30, 20);
+    let mut w = Window::open("picture-under", "T\n");
+    w.caret(2);
+    w.paste(copied("", 30, 20));
+    w.kind("under");
+    let text = w.text().to_owned();
+    w.caret(2 + link.len() + 1);
+    w.key(Key::Backspace, Mods::NONE);
+    w.settle();
+    assert_eq!((w.text(), w.at()), (text.as_str(), 2 + link.len()));
+    w.key(Key::Enter, Mods::NONE);
+    w.settle();
+    assert_eq!(w.text(), format!("T\n{link}\n\nunder"));
+}
+
+#[test]
+fn dropped_pictures_are_copied_and_other_files_are_named() {
+    let mut w = Window::open("drop", "T\none\ntwo");
+    let folder = w.root.with_extension("settings");
+    fs::create_dir_all(&folder).unwrap();
+    let (good, bad) = (folder.join("My shot.PNG"), folder.join("fake.png"));
+    fs::write(&good, picture(50, 40).png()).unwrap();
+    fs::write(&bad, "words").unwrap();
+    let line = w.rt.text_line(editor::FIELD, 5).unwrap().rect;
+    w.rt.drop_files(vec![good.clone(), bad], Some((line[0] + 300.0, line[1] + line[3] / 2.0)));
+    w.settle();
+    assert_eq!(w.text(), format!("T\none\n{}\n\ntwo", written(50, 40)));
+    assert_eq!(w.rt.state.notice.as_deref(), Some("One file is not a picture that can be shown"));
+    assert!(good.is_file(), "the file itself stays where it was");
+}
+
+#[test]
+fn a_screenshot_pasted_on_today_goes_into_todays_note() {
+    let mut w = Window::today("paste-today", "Note");
+    w.paste(copied("", 60, 40));
+    assert_eq!(w.rt.state.screen(), Screen::Page);
+    assert!(w.text().starts_with(&today::day()) && w.text().contains(&written(60, 40)), "{}", w.text());
+}
+
+#[test]
+fn a_picture_moves_with_its_note_and_is_found_from_a_folder() {
+    let mut w = Window::open("picture-moves", "Trip\n");
+    w.caret(5);
+    w.paste(copied("", 60, 40));
+    fs::create_dir_all(w.root.join("Work")).unwrap();
+    w.rt.state.move_to("Work", &mut Tx::default());
+    w.settle();
+    let text = fs::read_to_string(w.root.join("Work/Trip.md")).or_else(|_| fs::read_to_string(w.root.join("Work/Note.md"))).unwrap();
+    assert!(text.contains(&written(60, 40).replace(".penguin", "../.penguin")), "{text}");
+    assert!(w.rt.presented("picture-5").is_some());
+}
+
+#[test]
+fn an_earlier_version_from_before_a_move_links_to_its_pictures() {
+    let mut w = Window::open("picture-version", &format!("Trip\n{}\n", written(60, 40)));
+    w.caret(4);
+    w.kind("s");
+    assert!(w.rt.state.save());
+    fs::create_dir_all(w.root.join("Work")).unwrap();
+    w.rt.state.move_to("Work", &mut Tx::default());
+    w.settle();
+    let moved = w.rt.state.doc.as_ref().unwrap().file.path.clone();
+    let versions = w.rt.state.library.versions(&moved);
+    assert!(fs::read_to_string(&versions[0]).unwrap().contains("(.penguin/images/"), "it was kept before the move");
+    w.rt.state.recover(&versions[0]);
+    let new = w.rt.state.doc.as_ref().unwrap().file.path.clone();
+    assert!(new != moved && new.parent() == moved.parent(), "{new:?}");
+    let text = fs::read_to_string(new).unwrap();
+    assert!(text.contains(&written(60, 40).replace(".penguin", "../.penguin")), "{text}");
+}
+
+#[test]
+fn a_picture_that_is_not_there_is_left_as_words() {
+    let mut w = Window::open("picture-gone", "T\n![a](gone.png)\n![b](https://x.org/b.png)");
+    w.caret(1);
+    assert!(!w.rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("picture-"))));
+    w.caret(16);
+    w.key(Key::Backspace, Mods::NONE);
+    assert!(w.text().starts_with("T\n![a](gone.png\n"), "{}", w.text());
+}
+
+#[test]
+fn the_name_of_a_picture_is_neither_found_nor_shown() {
+    let link = written(30, 20);
+    let mut w = Window::open("picture-name", "T\n");
+    w.caret(2);
+    w.paste(copied("", 30, 20));
+    w.kind("words");
+    w.rt.state.save();
+    w.browse();
+    let listed = texts(&w);
+    assert!(!listed.keys().any(|k| k.contains("penguin/images")), "{:?}", listed.keys());
+    w.press("search");
+    w.kind(&link[25..31]);
+    w.settle();
+    assert_eq!(w.rt.state.shown().count(), 0);
 }

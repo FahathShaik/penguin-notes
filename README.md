@@ -30,11 +30,12 @@ https://github.com/user-attachments/assets/950edfe8-d364-48f8-a358-f83867fa943e
 
 ## Features
 
-- **Today** gathers your open tasks and the notes you wrote last. Choose the tasks for the day and tick them off.
+- **Today** gathers your open tasks and the notes you wrote last. Tasks with a date turn up on their day, and you choose the rest.
+- **Calendar** shows your tasks and daily notes by month. A task with a time reminds you while the app is open.
 - **Write** with formatting that appears as you type. Tables are edited in place, and `/` adds a list, heading, table or code block.
 - **Find** a note from a few words in any order. Search shows the line that holds them and opens the note there.
 - **Organise** with folders, tags, pins and separate workspaces.
-- **Keep it** without an account or a connection. Version history, daily backups and Recently Deleted are built in.
+- **Keep it** without an account or a connection. Version history, daily backups and a Trash are built in.
 
 <p align="center">
   <img src="docs/penguin-notes.png" width="49%" alt="The Today page with chosen tasks, later tasks and recent notes">

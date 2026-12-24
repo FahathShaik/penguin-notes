@@ -1,6 +1,6 @@
 //! Finding words in the open note. While it goes on, the line at the bottom is its field.
 
-use crate::palette::{LINE, WIDTH, font, lead};
+use crate::palette::{self, font, lead};
 use crate::state::State;
 use crate::theme::{self, Theme, style};
 use crate::{editor, icon_button, table};
@@ -32,6 +32,9 @@ impl Find {
 pub fn look(s: &mut State) {
     if let (Some(f), Some(doc)) = (&mut s.find, &s.doc) {
         f.matches = find::all(&doc.edit.text, &f.query.text);
+        // Nobody sees the names of pictures.
+        let parsed = s.cache.get(&doc.edit.text);
+        f.matches.retain(|m| !parsed.images.iter().any(|i| i.0.start < m.end && m.start < i.0.end));
         f.at = f.at.min(f.matches.len().saturating_sub(1));
     }
 }
@@ -77,7 +80,7 @@ pub fn go_to_found(s: &mut State, query: &str, tx: &mut Tx) -> bool {
     let Some(doc) = &s.doc else { return false };
     let source = doc.edit.text.as_str();
     let words = find::words(query);
-    let Some(line) = find::line(&source.to_lowercase(), &words) else { return false };
+    let Some(line) = find::line(&penguin_core::md::searched(source), &words) else { return false };
     let from = source.split_inclusive('\n').take(line).map(str::len).sum();
     let here = &source[penguin_core::md::line_at(source, from)];
     // The words as they were typed, or else the first of them that is there.
@@ -147,7 +150,7 @@ pub fn marks(f: &Find, near: &Bytes, t: &Theme) -> Vec<TextHighlight> {
 }
 
 /// The field, in the place of the line.
-pub fn view(s: &State, t: &Theme, narrow: bool) -> Option<El> {
+pub fn view(s: &State, t: &Theme, room: f32, narrow: bool) -> Option<El> {
     let f = s.find.as_ref().filter(|_| s.doc.is_some())?;
     let input = text_input(&f.query, font())
         .key(FIELD)
@@ -168,8 +171,9 @@ pub fn view(s: &State, t: &Theme, narrow: bool) -> Option<El> {
     };
     let button = |key, label, glyph| icon_button(t, key, label, glyph).size(30.0, 30.0);
     let inside = row()
-        .w_full()
-        .max_w(WIDTH)
+        .key("line")
+        .grow(1.0)
+        .min_w(0.0)
         .gap(4.0)
         .items_center()
         .child(lead(&theme::SEARCH, 2.9).color(t.accent))
@@ -178,6 +182,5 @@ pub fn view(s: &State, t: &Theme, narrow: bool) -> Option<El> {
         .child(button("find-back", "Previous (Shift+Enter)", &theme::UP).on_press(|s: &mut State, tx: &mut Tx| press(s, true, tx)))
         .child(button("find-next", "Next (Enter)", &theme::DOWN).on_press(|s: &mut State, tx: &mut Tx| press(s, false, tx)))
         .child(button("find-close", "Close (Esc)", &theme::CLOSE).on_press(|s: &mut State, tx: &mut Tx| _ = close(s, tx)));
-    let line = row().key("line").w_full().h(LINE).px(if narrow { 24.0 } else { 44.0 }).center();
-    Some(line.border_sides([1.0, 0.0, 0.0, 0.0], t.line).child(inside))
+    Some(palette::raised(t, room, narrow, palette::way_back(s, t).into_iter().chain([inside]).collect()))
 }

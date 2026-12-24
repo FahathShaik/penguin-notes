@@ -1,27 +1,22 @@
 //! Menus, dialogs and the welcome page.
 
-use crate::list::place_name;
 use crate::state::{Dialog, Filter, Menu, Naming, State};
 use crate::theme::{self, Theme, style};
-use crate::{editor, find, from_left, icon_button, palette, settings, tools, window_buttons};
-use penguin_core::library::Note;
+use crate::{editor, find, from_left, palette, picture, settings, tools, window_buttons};
 use rune::{Align, ClipboardContent, Color, Cursor, El, Icon, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text, text_input};
 use std::path::Path;
 
-/// The width of the menu under the title of the note list.
-const PLACES: f32 = 264.0;
 /// The field for a folder's name.
 pub const NAME: &str = "folder-name";
-/// The most workspaces in the menu. The settings list all.
-const WORKSPACES: usize = 4;
 
-fn plain() -> TextStyle {
+pub fn plain() -> TextStyle {
     style(14.0, 450.0, 20.0)
 }
 
 pub fn menu(s: &State, t: &Theme, which: Menu) -> El {
     let (key, anchor, align) = match which {
         Menu::Places => ("menu-places", "places", Align::Start),
+        Menu::Workspace => ("menu-workspace", "workspace", Align::Start),
         Menu::Format => ("menu-format", "here", Align::Start),
         Menu::Note => ("menu-more", "more", Align::End),
         Menu::Row => ("menu-row", "rows", Align::Start),
@@ -43,7 +38,7 @@ pub fn menu(s: &State, t: &Theme, which: Menu) -> El {
     })
 }
 
-fn choice_with(t: &Theme, lead: Option<El>, key: String, label: String, font: TextStyle) -> El {
+pub fn choice_with(t: &Theme, lead: Option<El>, key: String, label: String, font: TextStyle) -> El {
     row()
         .key(key)
         .role("menuitem")
@@ -120,7 +115,13 @@ pub fn note_menu(s: &State, t: &Theme) -> Option<El> {
 
 /// The menu of a note in the list.
 pub fn row_menu(s: &State, t: &Theme) -> Option<El> {
-    Some(note_rows(s, t, menu(s, t, Menu::Row), s.on.as_deref()?, false))
+    let path = s.on.as_deref()?;
+    if s.filter != Filter::Trash {
+        return Some(note_rows(s, t, menu(s, t, Menu::Row), path, false));
+    }
+    let back = act(t, &theme::RESTORE, "Restore", "").on_press(|s: &mut State| s.put_back());
+    let gone = delete_row(t, "Delete for good", "Del").on_press(|s: &mut State, _: &mut Tx| s.ask_purge());
+    Some(menu(s, t, Menu::Row).child(back).child(menu_line(t)).child(gone))
 }
 
 /// The menu of the folder that is listed.
@@ -165,7 +166,12 @@ fn clipboard(s: &State, t: &Theme) -> El {
             tx.focus(editor::FIELD, false);
         }))
         .child(word("paste", "Paste", true).on_press(|_: &mut State, tx: &mut Tx| {
-            tx.read_clipboard(|s: &mut State, held: &ClipboardContent, tx: &mut Tx| insert(s, held.text(), tx));
+            tx.read_clipboard(|s: &mut State, held: &ClipboardContent, tx: &mut Tx| {
+                s.menu = None;
+                if !picture::paste(s, held, tx) {
+                    insert(s, held.text(), tx);
+                }
+            });
         }))
 }
 
@@ -215,6 +221,7 @@ pub fn format_menu(s: &State, t: &Theme, here: Option<[f32; 4]>, height: f32) ->
         s.menu = None;
         tools::ask_date(s, tx);
     });
+    let picture = act(t, &theme::PICTURE, "Picture", "").on_press(picture::choose);
     let menu = menu(s, t, Menu::Format).keeps_text_selection();
     let menu = match s.menu_at {
         // Low on the page it moves up beside the pointer, so that all of it shows.
@@ -230,99 +237,9 @@ pub fn format_menu(s: &State, t: &Theme, here: Option<[f32; 4]>, height: f32) ->
             None => menu,
         },
     };
-    Some(menu.child(list.child(date)))
-}
-
-fn heading(t: &Theme, label: &'static str) -> El {
-    text(label).font(style(12.0, 600.0, 16.0)).color(t.faint).px(10.0).pt(12.0).pb(5.0)
-}
-
-fn go(item: El, to: Filter) -> El {
-    item.on_press(move |s: &mut State, tx: &mut Tx| {
-        s.menu = None;
-        s.filter = to.clone();
-        s.list_scroll = 0.0;
-        tx.scroll_to_instant("notes", 0.0, 0.0);
-    })
-}
-
-fn place(s: &State, t: &Theme, key: &str, glyph: &'static rune::Icon, to: Filter, count: usize) -> El {
-    let on = s.filter == to;
-    let depth = if let Filter::Folder(f) = &to { f.matches('/').count() } else { 0 };
-    let font = style(14.0, if on { 600.0 } else { 450.0 }, 20.0);
-    let lead = icon(glyph, 18.0).color(if on || matches!(to, Filter::Folder(_)) { t.accent } else { t.soft });
-    let mut item = choice_with(t, Some(lead), key.into(), place_name(&to), font).pl(10.0 + depth as f32 * 18.0).gap(10.0);
-    if on {
-        item = item.fill(t.pick);
-    }
-    if count > 0 {
-        item = item.child(text(count.to_string()).font(style(12.0, 450.0, 16.0)).color(t.faint));
-    }
-    go(item, to)
-}
-
-/// The menu under the list's title: every place notes are found, and the settings.
-pub fn places_menu(s: &State, t: &Theme, height: f32) -> El {
-    let notes: Vec<&Note> = s.library.notes.iter().filter(|n| !n.deleted).collect();
-    let deleted = s.library.notes.len() - notes.len();
-    let mut list = col()
-        .key("places-list")
-        .w_full()
-        // The rest is the title above the menu and the settings at its end.
-        .max_h((height - 172.0).max(100.0))
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(place(s, t, "all", &theme::NOTE, Filter::All, notes.len()))
-        .child(place(s, t, "tasks", &theme::TASKS, Filter::Tasks, notes.iter().map(|n| n.todo.len()).sum()));
-    if deleted > 0 {
-        list = list.child(place(s, t, "trash", &theme::TRASH, Filter::Trash, deleted));
-    }
-    let new = icon_button(t, "new-folder", "New folder", &theme::PLUS).size(28.0, 26.0).radius(7.0);
-    let new = new.on_press(|s: &mut State, _: &mut Tx| s.ask_folder_name("", None));
-    list = list.child(row().w_full().pr(5.0).items_end().child(row().grow(1.0).child(heading(t, "Folders"))).child(new));
-    for folder in &s.library.folders {
-        let count = notes.iter().filter(|n| n.folder == *folder).count();
-        list = list.child(place(s, t, &format!("folder:{folder}"), &theme::FOLDER, Filter::Folder(folder.clone()), count));
-    }
-    let tags = s.library.tags();
-    if !tags.is_empty() {
-        let chips = tags.into_iter().map(|tag| {
-            let to = Filter::Tag(tag);
-            let (label, on) = (place_name(&to), s.filter == to);
-            let chip = row()
-                .key(format!("tag:{label}"))
-                .role("menuitem")
-                .label(label.clone())
-                .focusable(true)
-                .press_on_return()
-                .h(28.0)
-                .px(10.0)
-                .items_center()
-                .radius(9.0)
-                .fill(if on { t.tint } else { t.hover })
-                .cursor(Cursor::Pointer)
-                .child(text(label).font(style(13.0, 500.0, 18.0)).color(if on { t.accent } else { t.soft }));
-            go(chip, to)
-        });
-        list = list.child(heading(t, "Tags")).child(row().w_full().px(8.0).pb(6.0).gap(6.0).flex_wrap().children(chips));
-    }
-    list = list.child(heading(t, "Workspaces"));
-    let root = &s.library.root;
-    let others = s.config.recent().into_iter().filter(|p| p != root).take(WORKSPACES - 1);
-    for (i, path) in [root.clone()].into_iter().chain(others).enumerate() {
-        let on = i == 0;
-        let lead = icon(&theme::SHELF, 18.0).color(if on { t.accent } else { t.soft });
-        let font = style(14.0, if on { 600.0 } else { 450.0 }, 20.0);
-        let item = choice_with(t, Some(lead), format!("workspace-{i}"), palette::workspace(&path), font).gap(10.0).help(path.display().to_string());
-        let item = if on { item.child(icon(&theme::CHECK, 13.0).color(t.accent)) } else { item };
-        list = list.child(item.on_press(move |s: &mut State, tx: &mut Tx| s.switch_to(&path, tx)));
-    }
-    let add = choice_with(t, Some(icon(&theme::PLUS, 18.0).color(t.soft)), "add-workspace".into(), "Add a workspace…".into(), plain()).gap(10.0);
-    list = list.child(add.on_press(|s: &mut State, tx: &mut Tx| s.choose_library(tx)));
-    let settings = choice_with(t, Some(icon(&theme::GEAR, 18.0).color(t.soft)), "settings".into(), "Settings".into(), plain())
-        .gap(10.0)
-        .child(text(crate::keyed("Ctrl ,")).font(style(11.5, 450.0, 16.0)).color(t.faint))
-        .on_press(|s: &mut State| s.show_settings());
-    menu(s, t, Menu::Places).w(PLACES).child(list).child(menu_line(t)).child(settings)
+    // Beside each other: the menu is as high as the smallest window lets it be.
+    let last = row().w_full().child(row().w(112.0).child(picture)).child(row().grow(1.0).min_w(0.0).child(date));
+    Some(menu.child(list.child(last)))
 }
 
 fn sheet(t: &Theme, title: String, body: String, content: El) -> El {
@@ -420,12 +337,12 @@ pub fn dialog(s: &State, t: &Theme, dark: bool, window: (f32, f32)) -> Option<El
             let n = s.library.notes.iter().filter(|n| n.deleted).count();
             let notes = if n == 1 { "1 note".to_owned() } else { format!("{n} notes") };
             let body = format!("{notes} will be removed for good. This cannot be undone.");
-            sheet(t, "Empty Recently Deleted?".into(), body, delete("Empty"))
+            sheet(t, "Empty the Trash?".into(), body, delete("Empty"))
         }
         Dialog::DropFolder { folder, notes } => {
             let name = folder.rsplit('/').next().unwrap_or(folder);
             let notes = if *notes == 1 { "Its note moves".to_owned() } else { format!("Its {notes} notes move") };
-            sheet(t, format!("Delete the folder “{name}”?"), format!("{notes} to Recently Deleted, where they can be restored."), delete("Delete"))
+            sheet(t, format!("Delete the folder “{name}”?"), format!("{notes} to the Trash, where they can be restored."), delete("Delete"))
         }
         Dialog::Folder(naming) => folder_name(t, naming, dialog_button("cancel", "Cancel", t.hover, t.ink).on_press(|s: &mut State| s.dialog = None), foot()),
         Dialog::History(versions) => {

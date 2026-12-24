@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "penguin-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "jiff",
  "rune-markdown",
@@ -289,12 +289,13 @@ dependencies = [
 
 [[package]]
 name = "penguin-notes"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "jiff",
  "penguin-core",
  "rune",
  "rune-fs-watch",
+ "rune-notify",
  "rune-update",
  "winresource",
 ]
@@ -718,6 +719,19 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=74241e55ebce5d49c3678c2da1fb667a20832e18#74241e55ebce5d49c3678c2da1fb667a20832e18"
 dependencies = [
  "rune-alloc",
+]
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=74241e55ebce5d49c3678c2da1fb667a20832e18#74241e55ebce5d49c3678c2da1fb667a20832e18"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]

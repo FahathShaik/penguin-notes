@@ -69,7 +69,7 @@ fn write(root: &Path, skip: &Path, temp: &Path) -> io::Result<()> {
             }
             let Ok(inside) = path.strip_prefix(root) else { continue };
             let note = !hidden && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
-            let ours = inside == Path::new(".penguin/pins.json") || inside.starts_with(".penguin/images");
+            let ours = [".penguin/pins.json", ".penguin/today.json"].iter().any(|f| inside == Path::new(f)) || inside.starts_with(".penguin/images");
             if kind.is_file() && (note || ours) {
                 zip.start_file_from_path(inside, options)?;
                 io::copy(&mut fs::File::open(&path)?, &mut zip)?;
@@ -84,16 +84,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_archive_holds_notes_images_pins_and_trash_but_no_links_or_history() {
+    fn an_archive_holds_notes_images_pins_todays_tasks_and_trash_but_no_links_or_history() {
         let top = std::env::temp_dir().join(format!("penguin-backup-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let root = top.join("notes");
         for dir in ["Work", ".penguin/images", ".penguin/trash", ".penguin/history/x", ".git"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
-        for file in
-            ["A.md", "Work/é.md", ".penguin/pins.json", ".penguin/images/i.png", ".penguin/trash/T.md", ".penguin/history/x/1.txt", ".git/G.md", "other.pdf"]
-        {
+        for file in [
+            "A.md",
+            "Work/é.md",
+            ".penguin/pins.json",
+            ".penguin/today.json",
+            ".penguin/images/i.png",
+            ".penguin/trash/T.md",
+            ".penguin/history/x/1.txt",
+            ".git/G.md",
+            "other.pdf",
+        ] {
             fs::write(root.join(file), file).unwrap();
         }
         crate::disk::link(&root.join("A.md"), &root.join("Link.md"));
@@ -102,7 +110,7 @@ mod tests {
         let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
         let mut names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
         names.sort();
-        assert_eq!(names, [".penguin/images/i.png", ".penguin/pins.json", ".penguin/trash/T.md", "A.md", "Work/é.md"]);
+        assert_eq!(names, [".penguin/images/i.png", ".penguin/pins.json", ".penguin/today.json", ".penguin/trash/T.md", "A.md", "Work/é.md"]);
         assert_eq!(io::read_to_string(zip.by_name("Work/é.md").unwrap()).unwrap(), "Work/é.md");
         fs::remove_dir_all(&top).unwrap();
     }

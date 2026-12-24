@@ -2,11 +2,12 @@
 //! its own; what is typed there goes into the note's Markdown at once.
 
 use crate::editor::{self, FIELD};
+use crate::picture;
 use crate::state::State;
 use crate::theme::{self, Theme, style};
 use penguin_core::grid::{self, Edit};
 use penguin_core::md::{self, Bytes, Table};
-use rune::{Align, Cursor, El, Key, KeyEvent, Side, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, ClipboardContent, Cursor, El, Key, KeyEvent, Link, Side, Span, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
 
 /// The space above a table.
 const GAP: f32 = 10.0;
@@ -261,6 +262,21 @@ fn font(row: usize) -> TextStyle {
     if row == 0 { style(14.0, 620.0, LINE) } else { style(15.0, 400.0, LINE) }
 }
 
+/// The words of a cell, with the addresses in them to press.
+fn addressed(words: String, t: &Theme) -> El {
+    let found = md::addresses(&words);
+    if found.is_empty() {
+        return text(words);
+    }
+    let spans: Vec<Span> = found.iter().map(|(r, _)| Span::new(r.start, r.end).color(t.accent).underline(t.accent.alpha(0.45))).collect();
+    let words = found.into_iter().fold(text(words).spans(spans), |words, (r, url)| words.link(Link::new(r, url)));
+    words.on_link(|s: &mut State, url: &str, tx: &mut Tx| {
+        if tx.open_url(url).is_err() {
+            s.notice = Some("Could not open the link".into());
+        }
+    })
+}
+
 /// A table, under its line. `found` is the match in the note that is looked at.
 pub fn view(s: &State, t: &Theme, source: &str, table: &Table, found: Option<&Bytes>, chosen: bool) -> El {
     let start = table.range.start;
@@ -289,6 +305,7 @@ pub fn view(s: &State, t: &Theme, source: &str, table: &Table, found: Option<&By
                 let input = text_input(edit, font(r))
                     .key(INPUT)
                     .label(format!("Row {}, column {}", r + 1, c + 1))
+                    .wrap_anywhere()
                     .grow(1.0)
                     .min_w(0.0)
                     .color(t.ink)
@@ -297,6 +314,13 @@ pub fn view(s: &State, t: &Theme, source: &str, table: &Table, found: Option<&By
                     .on_edit(|s: &mut State| &mut s.cell.as_mut().expect("the field is drawn only in the open cell").edit)
                     .on_input_change(typed)
                     .on_input_key(on_key)
+                    .on_input_paste(|s: &mut State, held: &ClipboardContent, _: &mut Tx| {
+                        let picture = picture::is_held(held);
+                        if picture {
+                            s.notice = Some("A picture cannot go in a table".into());
+                        }
+                        picture
+                    })
                     .on_focus_change(move |s: &mut State, on, _: &mut Tx| {
                         // The keyboard went to the note's text, not to another cell.
                         if !on && place(s) == Some((start, r, c)) && s.doc.as_ref().is_some_and(|d| d.edit.focused) {
@@ -310,9 +334,12 @@ pub fn view(s: &State, t: &Theme, source: &str, table: &Table, found: Option<&By
                 return cell.child(ring).child(input);
             }
             let words = grid::words(&source[range]).replace("**", "").replace('`', "");
-            let words =
-                if words.is_empty() && r == 0 { text("Heading").color(t.faint.alpha(0.6)) } else { text(words).color(if r == 0 { t.soft } else { t.ink }) };
-            let cell = cell.child(words.font(font(r)).wrap().grow(1.0).min_w(0.0));
+            let words = if words.is_empty() && r == 0 {
+                text("Heading").color(t.faint.alpha(0.6))
+            } else {
+                addressed(words, t).color(if r == 0 { t.soft } else { t.ink })
+            };
+            let cell = cell.child(words.font(font(r)).wrap_anywhere().grow(1.0).min_w(0.0));
             if fixed { cell } else { cell.cursor(Cursor::Text).on_press(move |s: &mut State, tx: &mut Tx| go(s, start, r, c, tx)) }
         }))
     });

@@ -3,7 +3,7 @@
 use crate::palette::WIDTH;
 use crate::state::{Dialog, Filter, Menu, State};
 use crate::theme::{self, Theme, style};
-use crate::{SEARCH, from_left, icon_button, notice, today, update, window_buttons, word_button};
+use crate::{FADE, SEARCH, calendar, from_left, icon_button, notice, side, tasks, today, update, window_buttons, word_button};
 use jiff::ZonedDateTime;
 use penguin_core::find;
 use penguin_core::library::Note;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-const HEAD: f32 = 36.0;
+pub const HEAD: f32 = 36.0;
 const NOTE: f32 = 58.0;
 const GAP: f32 = 2.0;
 
@@ -71,9 +71,10 @@ enum Item {
 
 pub fn place_name(filter: &Filter) -> String {
     match filter {
-        Filter::All => "All Notes".into(),
+        Filter::All => "All notes".into(),
         Filter::Tasks => "Tasks".into(),
-        Filter::Trash => "Recently Deleted".into(),
+        Filter::Calendar => "Calendar".into(),
+        Filter::Trash => "Trash".into(),
         Filter::Folder(f) => f.rsplit('/').next().unwrap_or(f).into(),
         Filter::Tag(tag) => format!("#{tag}"),
     }
@@ -119,32 +120,55 @@ fn note_row(s: &State, t: &Theme, n: &Note, stamp: &str) -> El {
         .hover_group()
         .cursor(Cursor::Pointer)
         .hover(t.hover);
+    // Which of two versions with one name this is.
+    let copy = s.library.is_local_copy(&n.path).then(|| {
+        let words = text("Local copy").font(style(11.5, 600.0, 16.0)).color(t.accent);
+        let badge = row().key("copy").h(18.0).px(6.0).items_center().radius(6.0).fill(t.tint).child(words);
+        badge.help("What you wrote here while this note was changed elsewhere. The other version has the same name")
+    });
+    let named = from_left(text(title.as_str()).font(style(15.0, 600.0, 21.0)).color(t.ink).text_highlights(marks(t, &title, &words, 0)));
     let said = col().grow(1.0).min_w(0.0).gap(1.0);
     let said = said
-        .child(from_left(text(title.as_str()).font(style(15.0, 600.0, 21.0)).color(t.ink).text_highlights(marks(t, &title, &words, 0))).w_full())
+        .child(row().w_full().gap(8.0).items_center().child(named).children(copy))
         .child(text(lead + preview).font(style(13.0, 400.0, 18.0)).color(t.soft).truncate().text_highlights(found));
-    let bin = (!n.deleted).then(|| {
-        let button = row().key("bin").role("button").label("Delete note").help("Delete note").size(30.0, 30.0).center().radius(8.0).cursor(Cursor::Pointer);
-        let button = button.hover(t.danger.alpha(0.12)).group_opacity(0.0, 1.0).child(icon(&theme::TRASH, 18.0).color(t.danger));
-        button.on_press(move |s: &mut State, tx: &mut Tx| delete(s, &bin, tx))
-    });
+    let small = |key: &'static str, label: &'static str, glyph: &'static rune::Icon, ink: rune::Color| {
+        let button = row().key(key).role("button").label(label).help(label).size(30.0, 30.0).center().radius(8.0).cursor(Cursor::Pointer);
+        button.child(icon(glyph, 18.0).color(ink))
+    };
+    let buttons = if n.deleted {
+        // Always seen: to bring a note back is what the Trash is for.
+        let purge = bin.clone();
+        let back = small("put-back", "Restore", &theme::RESTORE, t.soft).hover(t.track).on_press(move |s: &mut State| {
+            s.on = Some(bin.clone());
+            s.put_back();
+        });
+        let purge = small("purge-row", "Delete for good", &theme::TRASH, t.soft).hover(t.danger.alpha(0.12)).on_press(move |s: &mut State| {
+            s.on = Some(purge.clone());
+            s.ask_purge();
+        });
+        vec![back, purge]
+    } else {
+        let button = small("bin", "Delete note", &theme::TRASH, t.danger).hover(t.danger.alpha(0.12)).group_opacity(0.0, 1.0);
+        vec![button.on_press(move |s: &mut State, tx: &mut Tx| delete(s, &bin, tx))]
+    };
     let deleted = n.deleted;
     // The row a menu is open for.
     let item = if s.menu == Some(Menu::Row) && s.on.as_ref() == Some(&n.path) { item.fill(t.hover) } else { item };
     item.child(said)
-        .children(bin)
+        .child(row().gap(2.0).children(buttons))
         .on_key(move |s: &mut State, key: &KeyEvent, tx: &mut Tx| {
-            let ours = key.key == Key::Delete && !deleted;
-            if ours {
+            let ours = key.key == Key::Delete;
+            if ours && deleted {
+                s.on = Some(gone.clone());
+                s.ask_purge();
+            } else if ours {
                 delete(s, &gone, tx);
             }
             ours
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
-            if !deleted {
-                s.on = Some(here.clone());
-                s.menu_here(Menu::Row, (at.x, at.y));
-            }
+            s.on = Some(here.clone());
+            s.menu_here(Menu::Row, (at.x, at.y));
         })
         .on_press(move |s: &mut State, tx: &mut Tx| {
             if s.found.is_some() {
@@ -156,23 +180,29 @@ fn note_row(s: &State, t: &Theme, n: &Note, stamp: &str) -> El {
         })
 }
 
+/// The first row that is listed.
+pub fn first(s: &State) -> Option<String> {
+    if s.filter == Filter::Tasks { tasks::first(s) } else { s.shown().next().map(|(_, n)| note_key(&n.path)) }
+}
+
 fn search(s: &State, t: &Theme) -> El {
+    let (label, hint) = if s.filter == Filter::Tasks { ("Search tasks", "Search tasks") } else { ("Search notes", "Search names and text") };
     let input = text_input(&s.query, style(14.0, 400.0, 20.0))
         .key(SEARCH)
-        .label("Search notes")
+        .label(label)
         .single_line()
         .grow(1.0)
         .min_w(0.0)
         .color(t.ink)
         .caret(t.accent, t.accent.alpha(0.22))
-        .placeholder("Search names and text", t.faint)
+        .placeholder(hint, t.faint)
         .on_edit(|s: &mut State| &mut s.query)
         .on_input_change(|s: &mut State, tx: &mut Tx| {
             s.search();
             tx.scroll_to_instant("notes", 0.0, 0.0);
         })
         .on_input_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| {
-            let first = s.shown().next().filter(|_| key.key == Key::Down).map(|(_, n)| note_key(&n.path));
+            let first = if key.key == Key::Down { first(s) } else { None };
             let down = first.is_some();
             first.into_iter().for_each(|key| tx.focus(key, true));
             down
@@ -201,7 +231,7 @@ fn search(s: &State, t: &Theme) -> El {
 /// The most folders shown above the notes. The menu has all.
 const FOLDERS: usize = 7;
 
-/// The folders in the place that is listed, and a way to make one.
+/// The folders in the place that is listed, and a way to make one, in a window without the sidebar.
 fn folders(s: &State, t: &Theme) -> Option<El> {
     let within = match &s.filter {
         Filter::All => "",
@@ -241,7 +271,8 @@ fn folders(s: &State, t: &Theme) -> Option<El> {
         chip("chip-more".into(), label, &theme::DOWN, false).on_press(|s: &mut State| s.toggle_menu(Menu::Places))
     });
     let within = within.to_owned();
-    let new = chip("chip-new".into(), "New folder".into(), &theme::PLUS, false).on_press(move |s: &mut State, _: &mut Tx| s.ask_folder_name(&within, None));
+    let new = icon_button(t, "chip-new", "New folder", &theme::NEW_FOLDER);
+    let new = new.on_press(move |s: &mut State, _: &mut Tx| s.ask_folder_name(&within, None));
     Some(row().w_full().pt(12.0).gap(8.0).flex_wrap().children(chips).children(more).child(new))
 }
 
@@ -272,16 +303,24 @@ fn scrolled(s: &mut State, pos: ScrollPos, tx: &mut Tx) {
     tx.live_only();
 }
 
+pub fn heading(t: &Theme, name: &str) -> El {
+    row().w_full().h(HEAD).px(12.0).pb(6.0).items_end().child(text(name.to_owned()).font(style(12.0, 600.0, 16.0)).color(t.faint))
+}
+
+pub fn nothing(t: &Theme, words: &'static str) -> El {
+    let words = text(words).font(style(13.0, 400.0, 19.0)).color(t.faint);
+    col().w_full().grow(1.0).items_center().pt(48.0).child(words)
+}
+
 fn notes(s: &State, t: &'static Theme, width: f32) -> El {
     let items: Rc<[Item]> = items(s).into();
     if items.is_empty() {
         let words = match s.filter {
             _ if s.found.is_some() => "No notes match",
-            Filter::Tasks => "Nothing left to do",
+            Filter::Trash => "The Trash is empty",
             _ => "No notes here yet",
         };
-        let words = text(words).font(style(13.0, 400.0, 19.0)).color(t.faint);
-        return col().w_full().grow(1.0).items_center().pt(48.0).child(words);
+        return nothing(t, words);
     }
     let (keys, heights) = (items.clone(), items.clone());
     let rows = col()
@@ -300,7 +339,7 @@ fn notes(s: &State, t: &'static Theme, width: f32) -> El {
                 Item::Note(_, path, _) => format!("row:{}", path.display()).into(),
             },
             move |s: &State, i| match &items[i] {
-                Item::Head(name) => row().w_full().h(HEAD).px(12.0).pb(6.0).items_end().child(text(name.clone()).font(style(12.0, 600.0, 16.0)).color(t.faint)),
+                Item::Head(name) => heading(t, name),
                 Item::Note(at, path, stamp) => {
                     let Some(n) = s.library.notes.get(*at).filter(|n| n.path == *path) else { return el() };
                     el().w_full().h(NOTE + GAP).child(note_row(s, t, n, stamp))
@@ -311,35 +350,36 @@ fn notes(s: &State, t: &'static Theme, width: f32) -> El {
             Item::Head(_) => HEAD,
             Item::Note(..) => NOTE + GAP,
         });
+    scroller(rows)
+}
+
+pub fn scroller(rows: El) -> El {
     col()
         .key("notes")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(FADE)
         .on_scroll_offset_state(scrolled)
         .child(row().w_full().justify_center().child(rows))
 }
 
-pub fn view(s: &State, t: &'static Theme, maximized: bool, window: (f32, f32)) -> El {
-    let place = row()
-        .key("places")
-        .role("button")
-        .label("Folders and tags")
-        .focusable(true)
-        .h(42.0)
-        .min_w(0.0)
-        .pl(10.0)
-        .pr(6.0)
-        .gap(4.0)
-        .items_center()
-        .radius(9.0)
-        .cursor(Cursor::Pointer)
-        .hover(t.hover)
-        .child(text(place_name(&s.filter)).font(style(26.0, 700.0, 34.0).tracking(-0.5)).color(t.ink).truncate())
-        .child(icon(&theme::DOWN, 17.0).color(t.soft))
-        .on_press(|s: &mut State| s.toggle_menu(Menu::Places));
-    let place = if s.menu == Some(Menu::Places) { place.fill(t.hover) } else { place };
+/// The list, in a part of the window `room` wide.
+pub fn view(s: &State, t: &'static Theme, maximized: bool, (room, high): (f32, f32), narrow: bool) -> El {
+    let dates = s.filter == Filter::Calendar;
+    // In a narrow window the title is the way to other places, and the month is beside its arrows.
+    let name =
+        text(if dates && !narrow { calendar::title(s) } else { place_name(&s.filter) }).font(style(26.0, 700.0, 34.0).tracking(-0.5)).color(t.ink).truncate();
+    let place = row().h(42.0).min_w(0.0).pl(10.0).pr(6.0).gap(4.0).items_center().radius(9.0).child(name);
+    // Without the sidebar the other places are in a menu under the title.
+    let place = if narrow {
+        let place = place.key("places").role("button").label("Folders and tags").focusable(true).cursor(Cursor::Pointer).hover(t.hover);
+        let place = place.child(icon(&theme::DOWN, 17.0).color(t.soft)).on_press(|s: &mut State| s.toggle_menu(Menu::Places));
+        if s.menu == Some(Menu::Places) { place.fill(t.hover) } else { place }
+    } else {
+        place
+    };
     // The folder this one is in is one press away.
     let above = if let Filter::Folder(f) = &s.filter { f.rsplit_once('/').map(|(above, _)| above.to_owned()) } else { None };
     let above = above.map(|above| {
@@ -360,13 +400,15 @@ pub fn view(s: &State, t: &'static Theme, maximized: bool, window: (f32, f32)) -
         up.child(text(name).font(style(20.0, 500.0, 34.0)).color(t.faint).truncate().max_w(200.0))
             .on_press(move |s: &mut State, tx: &mut Tx| s.go_browse(to.clone(), tx))
     });
-    let back = icon_button(t, "home", "Today (Esc)", &theme::BACK).on_press(|s: &mut State, tx: &mut Tx| s.back(tx));
     let bar = row().key("bar").w_full().h(48.0).px(8.0).gap(2.0).items_center().window_drag();
-    let bar = bar.child(back).child(notice(s, t).pl(8.0).grow(1.0)).children(update::offer(s, t));
+    let bar = bar.children(narrow.then(|| side::back(s, t))).child(notice(s, t).pl(8.0).grow(1.0)).children(update::offer(s, t));
     let act = if s.filter == Filter::Trash {
-        word_button(t, "empty", "Empty").on_press(|s: &mut State| s.dialog = Some(Dialog::Empty))
+        let any = s.library.notes.iter().any(|n| n.deleted);
+        any.then(|| word_button(t, "empty", "Empty the Trash").on_press(|s: &mut State| s.dialog = Some(Dialog::Empty)))
+    } else if dates {
+        Some(calendar::controls(s, t, narrow))
     } else {
-        icon_button(t, "new", "New note (Ctrl+N)", &theme::NEW).on_press(|s: &mut State, tx: &mut Tx| s.create(tx))
+        Some(icon_button(t, "new", "New note (Ctrl+N)", &theme::NEW).on_press(|s: &mut State, tx: &mut Tx| s.create(tx)))
     };
     let more = matches!(s.filter, Filter::Folder(_)).then(|| {
         let more = icon_button(t, "folder-more", "Folder actions", &theme::MORE);
@@ -374,12 +416,16 @@ pub fn view(s: &State, t: &'static Theme, maximized: bool, window: (f32, f32)) -
         more.on_press(|s: &mut State| s.toggle_menu(Menu::Folder))
     });
     let title = row().grow(1.0).min_w(0.0).items_center().children(above).child(place);
-    let top = row().w_full().pl(2.0).pb(10.0).items_center().child(title).children(more).child(act);
+    let top = row().w_full().pl(2.0).pb(10.0).items_center().child(title).children(more).children(act);
     // As wide as a note, its words in line with a note's.
-    let head = col().w((window.0 - 24.0).min(WIDTH + 24.0)).pt(8.0).pb(6.0).child(top).child(search(s, t)).children(folders(s, t));
-    col().key("browse").w_full().grow(1.0).min_h(0.0).fill(t.paper).items_center().child(window_buttons(t, bar, maximized)).child(head).child(notes(
-        s,
-        t,
-        (window.0 - 24.0).min(WIDTH + 24.0),
-    ))
+    let wide = if dates { calendar::width(room) + 24.0 } else { (room - 24.0).min(WIDTH + 24.0) };
+    let folders = if narrow { folders(s, t) } else { None };
+    let head = col().w(wide).pt(8.0).pb(6.0).child(top).children((!dates).then(|| search(s, t))).children(folders);
+    let listed = match s.filter {
+        Filter::Tasks => tasks::view(s, t, wide),
+        Filter::Calendar => calendar::view(s, t, room, high),
+        _ => notes(s, t, wide),
+    };
+    let list = col().key("browse").w_full().grow(1.0).min_h(0.0).fill(t.paper).items_center();
+    list.child(window_buttons(t, bar, maximized)).child(head).child(listed)
 }
