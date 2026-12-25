@@ -55,6 +55,8 @@ To take a picture without opening a window, build with `--features tooling` and 
 
 Only repository admins can create, update or delete version tags. To prepare a release, set the version in `Cargo.toml` and the metainfo file, merge it, then push a matching `vMAJOR.MINOR.PATCH` tag on the tested commit from main. Merging a pull request alone does not create a release.
 
+When the interface changes, check the screenshots in `docs/` and the film, posters, light and dark clips, colour previews and social card in `site/media/` against the release build before tagging. The README and website share the same film and poster.
+
 A pull request runs the checks only, or nothing when just text or the website changed. It also builds the packages when `packaging/`, `scripts/`, `build.rs`, the toolchain or CI changed. To build them at any time, start the CI workflow by hand on a branch.
 
 For a version tag, CI runs the checks, then builds and installs the packages for Linux, Windows and macOS. It then creates a draft GitHub release with them, SHA256SUMS and generated release notes. An existing release is left unchanged.
