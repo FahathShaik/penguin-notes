@@ -145,11 +145,10 @@ footer a { color: var(--ink); text-decoration-color: var(--line); }
   .top nav a { padding-inline: 8px; }
   .top nav .strong { display: none; }
   .film { margin-inline: -8px; }
-  /* The clip is cut to the part where something happens, so that its words can be read. */
-  .clip { aspect-ratio: 4 / 5; }
-  .clip.today :is(img, video) { object-position: 0 0; }
+  /* Today moves from the task list on the left to the calendar's details on the right. */
+  .clip.write, .clip.find { aspect-ratio: 4 / 5; }
   .clip.write :is(img, video) { object-position: 38% 0; }
-  .clip.find :is(img, video) { object-position: 38% 100%; }
+  .clip.find :is(img, video) { object-position: 44% 100%; }
   .pair picture img { aspect-ratio: 1; object-position: 32% 0; }
   .file pre { font-size: 14px; }
   .safe { grid-template-columns: minmax(0, 1fr); gap: 20px; }

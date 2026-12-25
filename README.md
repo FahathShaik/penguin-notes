@@ -26,7 +26,12 @@
   <a href="https://github.com/FahathShaik/penguin-notes/discussions">Discussions</a>
 </p>
 
-https://github.com/user-attachments/assets/950edfe8-d364-48f8-a358-f83867fa943e
+<p align="center">
+  <a href="https://fahathshaik.github.io/penguin-notes/media/film.mp4">
+    <img src="site/media/film.webp" width="100%" alt="Penguin Notes showing the calendar and scheduled tasks in dark mode"><br>
+    <strong>▶ Watch the 32-second tour</strong>
+  </a>
+</p>
 
 ## Features
 
@@ -38,7 +43,7 @@ https://github.com/user-attachments/assets/950edfe8-d364-48f8-a358-f83867fa943e
 - **Keep it** without an account or a connection. Version history, daily backups and a Trash are built in.
 
 <p align="center">
-  <img src="docs/penguin-notes.png" width="49%" alt="The Today page with chosen tasks, later tasks and recent notes">
+  <img src="docs/penguin-notes.png" width="49%" alt="Today with the week ahead, timed reminders and recent notes">
   <img src="docs/page-dark.png" width="49%" alt="A trip plan with a checklist and a table, in the dark theme">
 </p>
 
